@@ -101,3 +101,5 @@
 !/UPDATE.md
 !/test_signals.py
 !/verify_release_path.py
+!/first_upgrade.py
+!/verify_first_upgrade.py
