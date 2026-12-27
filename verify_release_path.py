@@ -3,7 +3,7 @@ import argparse, hashlib, io, json, os, sqlite3, subprocess, sys, tempfile
 from contextlib import closing
 from pathlib import Path
 import update_engine as u
-BASES={"0.10.0":"85bdc78cbad22ac449ba7d8906ec49033c3d1a3a","0.9.0":"4e768486e47cf07e1eede915c986c5952939a0d4","0.9.1":"b9f4ee4f19e91ecf7c7c1db99340ff8653acf4cc"}
+BASES={"0.11.0":"6d704da3c339061276078fe418f3233ae5f3ca26","0.10.0":"85bdc78cbad22ac449ba7d8906ec49033c3d1a3a","0.9.0":"4e768486e47cf07e1eede915c986c5952939a0d4","0.9.1":"b9f4ee4f19e91ecf7c7c1db99340ff8653acf4cc"}
 CHILD=r'''
 import contextlib,json,sqlite3,sys
 from pathlib import Path

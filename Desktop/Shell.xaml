@@ -313,6 +313,14 @@
                                         <TextBlock x:Name="JobTime" Style="{StaticResource Minor}"/>
                                         <Border Style="{StaticResource Rule}" Margin="0,17"/>
                                         <TextBlock x:Name="JobInfo" TextWrapping="Wrap" LineHeight="23"/>
+                                        <Border CornerRadius="9" Background="#F4F7F8" Padding="12,10" Margin="0,14,0,0">
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource ItemTitle}" Text="消息关联"/>
+                                                <TextBlock x:Name="JobInputKind" Style="{StaticResource Minor}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                                <TextBlock x:Name="JobLink" TextWrapping="Wrap" Margin="0,5,0,0" FontWeight="SemiBold"/>
+                                                <TextBlock Style="{StaticResource Minor}" Text="每条微信消息是独立转发任务，仅以同一任务编号关联回信。这里不展示 Dot 会话历史或消息正文。" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                            </StackPanel>
+                                        </Border>
                                         <StackPanel Margin="0,19,0,0">
                                             <TextBlock Style="{StaticResource ItemTitle}" Text="阶段耗时"/>
                                             <DockPanel Margin="0,13,0,0"><TextBlock DockPanel.Dock="Right" x:Name="SendMs"/><TextBlock Style="{StaticResource Meta}" Text="提交邮件"/></DockPanel>
@@ -336,14 +344,34 @@
                 </Grid>
                 <ScrollViewer x:Name="Connections" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
                     <StackPanel>
-                        <Border Style="{StaticResource Card}" Background="#E7F6F0" BorderBrush="#CDEBE0" Padding="19,16" Margin="0,0,0,24">
-                            <DockPanel>
-                                <Path Style="{StaticResource Symbol}" Data="{StaticResource Shield}" Width="23" Height="23" Margin="0,0,14,0"/>
-                                <StackPanel>
-                                    <TextBlock x:Name="SetupTitle" Text="首次连接" Style="{StaticResource ItemTitle}" Foreground="#145744"/>
-                                    <TextBlock x:Name="SetupNote" Style="{StaticResource Minor}" Foreground="#366456"/>
-                                </StackPanel>
-                            </DockPanel>
+                        <Border Style="{StaticResource Card}" Padding="22,18" Margin="0,0,0,24">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" CornerRadius="8" Background="{StaticResource Mint}" Padding="9,4">
+                                        <TextBlock x:Name="WizardProgress" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Text="0 / 5"/>
+                                    </Border>
+                                    <TextBlock Style="{StaticResource Heading}" Text="连接向导"/>
+                                </DockPanel>
+                                <UniformGrid Columns="5" Margin="0,16,0,12">
+                                    <StackPanel Margin="0,0,6,0"><Border x:Name="StepBar1" CornerRadius="3" Height="5" Background="{StaticResource Line}"/><TextBlock x:Name="Step1" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="1 地址"/></StackPanel>
+                                    <StackPanel Margin="0,0,6,0"><Border x:Name="StepBar2" CornerRadius="3" Height="5" Background="{StaticResource Line}"/><TextBlock x:Name="Step2" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="2 授权"/></StackPanel>
+                                    <StackPanel Margin="0,0,6,0"><Border x:Name="StepBar3" CornerRadius="3" Height="5" Background="{StaticResource Line}"/><TextBlock x:Name="Step3" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="3 绑定"/></StackPanel>
+                                    <StackPanel Margin="0,0,6,0"><Border x:Name="StepBar4" CornerRadius="3" Height="5" Background="{StaticResource Line}"/><TextBlock x:Name="Step4" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="4 确认"/></StackPanel>
+                                    <StackPanel><Border x:Name="StepBar5" CornerRadius="3" Height="5" Background="{StaticResource Line}"/><TextBlock x:Name="Step5" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="5 监听"/></StackPanel>
+                                </UniformGrid>
+                                <Border CornerRadius="9" Background="#E7F6F0" Padding="14,11">
+                                    <StackPanel>
+                                        <TextBlock x:Name="SetupTitle" Text="首次连接" Style="{StaticResource ItemTitle}" Foreground="#145744"/>
+                                        <TextBlock x:Name="SetupNote" Style="{StaticResource Minor}" Foreground="#366456" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                        <WrapPanel Margin="0,10,0,0">
+                                            <Button x:Name="WizardAction" Style="{StaticResource Primary}" Content="开始设置" Click="WizardActionClick" Margin="0,0,8,4"/>
+                                            <Button x:Name="WizardCheck" Content="查看网络自检" Style="{StaticResource Quiet}" Click="WizardCheckClick" Margin="0,0,0,4"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Style="{StaticResource Meta}" Margin="0,12,0,3" Text="本机自检 · 不发信、不登录"/>
+                                <TextBlock x:Name="LocalCheck" Style="{StaticResource Minor}" TextWrapping="Wrap" Text="等待读取"/>
+                            </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource Heading}" Text="账号与授权" Margin="0,0,0,12"/>
                         <Border Style="{StaticResource Card}" Padding="20,0">
@@ -400,7 +428,7 @@
                         <TextBlock Style="{StaticResource Heading}" Text="可选通道 · 实验" Margin="0,23,0,12"/>
                         <Border Style="{StaticResource Card}" Padding="22,18"><StackPanel>
                             <TextBlock Style="{StaticResource ItemTitle}" Text="主动通知及附件"/>
-                            <TextBlock Style="{StaticResource Minor}" Margin="0,4,0,10" TextWrapping="Wrap" Text="默认关闭。暂停监听后单独授权，仅适用于应用专用密码和自然私聊。图片 / PDF 输入限 2 MiB，输出单个≤128 KiB；语音只有已有转写。真实端到端能力尚需自测。"/>
+                            <TextBlock Style="{StaticResource Minor}" Margin="0,4,0,10" TextWrapping="Wrap" Text="默认关闭。暂停监听后单独授权，仅适用于应用专用密码和自然私聊。图片 / PDF 输入限 2 MiB，输出单个≤128 KiB；链接只作为文字转发，不抓取网页；仅接受微信已有语音转写，不处理原始音频。图片与 PDF 的真实端到端能力尚未验证。"/>
                             <WrapPanel>
                                 <Button x:Name="NoticeScope" Click="OptionalClick" Tag="notices" Margin="0,0,8,4"/>
                                 <Button x:Name="MediaScope" Click="OptionalClick" Tag="media" Margin="0,0,8,4"/>

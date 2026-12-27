@@ -20,7 +20,7 @@ class DemoSession:
                                   "wx_accepted_unconfirmed","done","expired","done"]+["done"]*23):
             done=phase=="done"
             self.rows.append(dict(rid=f"{(0x73af82d6-i*0x17238a5)%2**32:032x}",created_ms=now-27000-i*201000,
-                phase=phase,mail_ms=None if phase=="queued" else 346+i*22,reply_ms=14380 if done or phase.startswith("wx") else None,
+                phase=phase,input_kind="unknown",reply_matched=phase in ("done","reply_ready","wx_unknown","wx_accepted_unconfirmed"),mail_ms=None if phase=="queued" else 346+i*22,reply_ms=14380 if done or phase.startswith("wx") else None,
                 return_ms=713 if done else None,total_ms=15439+i*22 if done else None,retries=0,
                 fragment_count=3 if done or phase=="wx_unknown" else None,
                 fragment_next=3 if done else 1 if phase=="wx_unknown" else None))
@@ -58,5 +58,5 @@ class DemoSession:
                 rows=[r for r in self.rows if category=="all" or r["phase"] in phases[category]],
                 runtime=dict(wechat="online",gmail="online",smtp="online",imap="online",cycles=113,
                     received=26,retries=0,last_poll_ms=20100,last_cycle_ms=346) if self.active else {},
-                diagnostic=self.diagnostic,copyText="微信桥 · 离线示例，无真实诊断数据",messages=messages,
+                local_check_summary="离线示例：邮箱、绑定和自然私聊均为模拟状态。请在正式窗口完成真实授权。",diagnostic=self.diagnostic,copyText="微信桥 · 离线示例，无真实诊断数据",messages=messages,
                 receipt="最近回传：服务端确认接收（不代表手机实收）"),ensure_ascii=False)

@@ -140,6 +140,9 @@ def recent_rows(raw):
         t=row.get("created_ms")
         if type(t) is not int or not 0<=t<=253402300799999:t=None
         item=dict(rid=rid,phase=phase,created_ms=t,source="notice-v1" if row.get("source")=="notice-v1" else "request",**{k:safe_int(row.get(k)) for k in ("mail_ms","reply_ms","return_ms","total_ms","retries")})
+        match=row.get("reply_matched");kind=row.get("input_kind")
+        item["reply_matched"]=match if type(match) is bool else None
+        item["input_kind"]=kind if isinstance(kind,str) and kind in ("text","image","pdf","transcript","notice","unknown") else "unknown"
         fc,fn=row.get("fragment_count"),row.get("fragment_next")
         if type(fc) is int and 1<=fc<=8 and type(fn) is int and 0<=fn<=fc:
             item.update(fragment_count=fc,fragment_next=fn)

@@ -93,23 +93,28 @@ def verify():
             click("MainAction")
             yield lambda:find("Setup").IsVisible and find("Setup").IsEnabled
             capture(find("Surface"),"first-settings")
-            click("Setup")
+            assert find("WizardProgress").Text=="0 / 5" and find("WizardAction").Content=="设置邮箱"
+            assert not session.active and not in_poll.is_set()
+            click("WizardAction")
             yield dialog
             capture(dialog().Content,"setup-dialog")
             answer(accept=False)
             yield lambda:not session.active and find("Setup").IsEnabled
             assert not base.exists()
-            click("Setup")
+            assert find("WizardProgress").Text=="0 / 5"
+            click("WizardAction")
             yield dialog
             answer("sample@gmail.com",second="sample@unit.dotmail.com")
-            yield lambda:find("Authorize").IsEnabled
-            click("Authorize")
+            yield lambda:find("Authorize").IsEnabled and find("WizardProgress").Text=="1 / 5"
+            assert find("WizardAction").Content=="授权 Gmail"
+            click("WizardAction")
             yield dialog
             answer(secret="invalid")
             assert dialog() is not None
             answer(secret="OFFLINE000000000")
-            yield lambda:find("ForgetGmail").IsVisible
-            click("Pair")
+            yield lambda:find("ForgetGmail").IsVisible and find("WizardProgress").Text=="2 / 5"
+            assert find("WizardAction").Content=="扫码绑定"
+            click("WizardAction")
             yield dialog
             answer("OWN")
             yield lambda:dialog() and "扫码" in dialog().Title
@@ -118,21 +123,24 @@ def verify():
             answer(secret="000000")
             yield dialog
             answer("BIND")
-            yield lambda:find("Enable").IsEnabled
-            click("Enable")
+            yield lambda:find("Enable").IsEnabled and find("WizardProgress").Text=="3 / 5"
+            assert find("WizardAction").Content=="确认转发"
+            click("WizardAction")
             yield dialog
             answer("wrong@unit.dotmail.com")
             assert dialog() is not None
             answer("sample@unit.dotmail.com")
             yield lambda:not session.active and find("Listen").IsEnabled and find("ListenState").Text=="监听已暂停"
-            assert not in_poll.is_set()
+            assert not in_poll.is_set() and find("WizardProgress").Text=="4 / 5"
             shell.WindowState=WindowState.Minimized
             yield lambda:not shell.IsVisible or shell.WindowState==WindowState.Minimized
             shell.Show()
             shell.WindowState=WindowState.Normal
-            yield lambda:find("Listen").IsEnabled
-            click("Listen")
+            yield lambda:find("Listen").IsEnabled and find("WizardAction").Content=="开始监听"
+            click("WizardAction")
             yield lambda:in_poll.is_set() and find("ListenState").Text=="正在监听"
+            assert find("WizardProgress").Text=="5 / 5"
+            print("PASS guided setup, five explicit local steps, consent before start, no network")
             click("Listen")
             yield lambda:find("ListenState").Text=="正在安全停止"
             assert nd.backend.busy(base)
@@ -145,6 +153,8 @@ def verify():
                 with store.tx():
                     store.c.executemany("INSERT INTO jobs(rid,dedup,created,phase) VALUES (?,?,?,?)",
                         [(f"{i:032x}",str(i),int(time.time()*1000)-i*60000,"done") for i in range(100)])
+                    store.c.execute("INSERT INTO job_metrics(rid,reply_matched_ms) VALUES (?,?)",
+                        (f"{25:032x}",int(time.time()*1000)))
                 store.c.close()
             find("NavTasks").RaiseEvent(RoutedEventArgs(Button.ClickEvent))
             jobs=find("Jobs")
@@ -168,8 +178,11 @@ def verify():
             search.Text="回传未知"
             assert jobs.Items.Count==1 and jobs.SelectedItem.Phase=="wx_unknown"
             assert not find("RetryQueued").IsVisible
+            assert find("JobLink").Text=="未保存匹配记录"
             search.Text="00000019"
             assert jobs.Items.Count==1 and jobs.SelectedItem.Rid.endswith("00000019")
+            assert find("JobLink").Text=="回信已按任务编号匹配"
+            assert "历史类型未知" in find("JobInputKind").Text
             search.Text=""
             assert jobs.Items.Count==100
             print("PASS task search by phase and short ID; unknown retry unavailable")

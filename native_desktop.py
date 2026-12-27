@@ -57,6 +57,24 @@ def setup(base,ask,cancel):
         with (base/"config.json").open("x",encoding="utf8") as f:
             json.dump(data,f,indent=2)
 
+def local_check_summary(s, fresh, active, running, stopping):
+    """Only previously observed local snapshot flags, fixed labels, no paths/IDs."""
+    if s.get("error") and not fresh:return "本机状态暂不可读。请确认从原安装目录打开，避免跨目录复制配置；不要重新授权来替代已有状态。"
+    if s.get("busy_external") and not active:return "另一个监听器占用本目录。先在原窗口暂停监听，不要再启动第二个实例。"
+    if fresh:return "尚未设置邮箱。先在本机填写本人 Gmail 与专属 Dotmail 地址。"
+    if not s.get("gmail"):
+        return "尚无 Gmail 授权记录。个人 Gmail 可使用应用专用密码（需先启用两步验证），也可按 OAuth 指南授权。"
+    if not s.get("wechat"):
+        return "已有本机 Gmail 授权记录（不代表仍有效）。下一步：本人微信扫码绑定。"
+    if s.get("cooldown",0)>0:return "微信要求冷却，请按界面所示倒计时等待。不要重复扫码或切换账号绕过。"
+    if not s.get("enabled"):return "邮箱和微信绑定记录均存在。核对本人邮箱与接收人后，手动启用转发。"
+    if stopping:return "正在安全暂停；等待现有操作结束。"
+    if running:return "本机监听已启动。上方是已保存的配置与授权状态，真实连通情况请看运行诊断。"
+    if active:return "当前操作尚未结束，请等待。"
+    if s.get("gmail_route")=="unsupported":return "当前系统代理类型不受支持。请先在运行诊断核对线路。"
+    if s.get("chat_policy")!="natural":return "转发已启用，仍是前缀模式。请本人确认切换自然私聊（普通消息无需前缀）。"
+    return "转发已启用，自然私聊已设置。请手动开始监听；需要真实连通时先运行网络自检。"
+
 def allowed(action,s):
     if s.get("busy_external"):return False
     if action=="diagnose":return True
@@ -121,7 +139,16 @@ class Session:
                 message={"retry_wake_requested":"已唤醒发信队列，仍按顺序处理；这不代表邮件已发出。","retry_not_safe":"任务不再符合条件，未重试。","retry_not_needed":"队列已在正常处理，无需再次提交。"}.get(value)
                 if message:self.events.put(message)
             elif kind=="notice":self.events.put("主动通知未通过校验或回传结果不明；未自动重发。")
-            elif kind=="media":self.events.put("有一条附件未成功处理，未自动重发；可在确认原因后重新发送。")
+            elif kind=="media":
+                message={"media_input_rejected":"有个附件未通过本机格式或大小检查，未提交邮件。",
+                         "media_mail_unsent":"附件邮件确认未提交，任务已关闭；检查原因后本人可重新主动发送。",
+                         "media_mail_unknown":"附件邮件提交结果未知，请核对 Gmail；不会自动重发。",
+                         "media_reply_omitted":"收到回复，但有附件未进入回传队列；请查看 Gmail 原邮件。",
+                         "media_file_skipped":"附件未尝试回传或已失去有效授权，请查看 Gmail 原邮件。",
+                         "media_file_unknown":"附件回传结果未知，请核对微信和 Gmail；不会自动重发。",
+                         "media_file_confirmed":"微信服务确认附件提交，不代表手机已收到。",
+                         "media_file_unconfirmed":"附件提交后缺少明确业务回执，请在微信核对，不会自动重发。"}
+                self.events.put(message.get(value,"有附件未完成处理；请核对任务和 Gmail 原邮件。"))
             elif kind=="diagnostic":self.diagnostic=ui.sanitize_diagnostic(value)
             elif kind=="running":self.running=True
             elif kind=="warning":self.events.put("有需要核对的任务，请查看消息任务。")
@@ -239,6 +266,7 @@ class Session:
             route=s.get("gmail_route","unknown"),cooldown=ui.safe_int(s.get("cooldown")) or 0,
             observed_n=timings["n"],observed_p50=timings["p50"],observed_p95=timings["p95"],
             media_enabled=bool(s.get("media")),notices_enabled=bool(s.get("notices")),
+            local_check_summary=(local_check_summary(s,fresh,active,running,stopping) if page in ("connections","legacy") else ""),
             **self.updates.view(),counts=safe_counts,rows=([] if page=="diagnostics" else rows),runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
             performance_summary=report,copyText=(ui.diagnostic_clipboard(s,runtime,diag)+"\n"+report if show_report else ""),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)

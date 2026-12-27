@@ -468,9 +468,13 @@ def process(store,mail,weixin,clock=lambda:int(time.time()*1000),stop=None,*,sen
                     else:mid,body=reply
                     attachment=None
                     cutoff=consent(store,"media")
-                    if asset is not None and cutoff and j["created"]>cutoff:
-                        try:attachment=attachment_payload(store,asset)
-                        except BridgeError:pass
+                    if asset is not None:
+                        if cutoff and j["created"]>cutoff:
+                            try:attachment=attachment_payload(store,asset)
+                            except (BridgeError,ValueError,TypeError):pass
+                        if attachment is None:
+                            report("media_reply_omitted")
+                            body+="\n\n（附件未转发，请查看 Gmail 原邮件。）"
                     if attachment is not None:body+="\n\n（附件将另行尝试回传，未收到请查看 Gmail。）"
                     payload,count=_reply_payload(store,body)
                     store.phase(j["rid"],"mailed","reply_ready",now=clock(),body=payload,inbound_id=mid,fragment_count=count,fragment_next=0,outgoing_media=attachment)
@@ -609,7 +613,7 @@ def process_media(store,mail,weixin,clock,stop,budget,report):
         cutoff=consent(store,"media")
         if not cutoff or j["created"]<=cutoff or not callable(getter) or not callable(sender):
             store.phase(j["rid"],"media_queued","cancelled",now=clock(),body=None,ctx=None)
-            report("media_rejected");continue
+            report("media_input_rejected");continue
         if clock()-j["created"]>=WINDOW*1000:
             store.phase(j["rid"],"media_queued","expired",now=clock(),body=None,ctx=None);continue
         try:
@@ -618,7 +622,7 @@ def process_media(store,mail,weixin,clock,stop,budget,report):
             caption=request["caption"]
         except (BridgeError,ValueError,TypeError,KeyError):
             store.phase(j["rid"],"media_queued","cancelled",now=clock(),body=None,ctx=None)
-            report("media_rejected");continue
+            report("media_input_rejected");continue
         if stop():return
         if clock()-j["created"]>=WINDOW*1000 or not consent(store,"media"):
             store.phase(j["rid"],"media_queued","expired",now=clock(),body=None,ctx=None);continue
@@ -628,11 +632,11 @@ def process_media(store,mail,weixin,clock,stop,budget,report):
             if not thread or not msgid:raise BridgeError("missing_mail_receipt")
         except PreSendNetworkError:
             store.phase(j["rid"],"mail_sending","cancelled",now=clock(),body=None,ctx=None)
-            report("media_rejected")
+            report("media_mail_unsent")
             raise
         except Exception:
             store.phase(j["rid"],"mail_sending","mail_unknown",now=clock(),body=None,ctx=None)
-            raise
+            report("media_mail_unknown");raise
         store.phase(j["rid"],"mail_sending","mailed",now=clock(),body=None,thread=thread,sent_id=msgid)
 
 def send_files(store,weixin,clock,stop,budget,report):
@@ -642,7 +646,7 @@ def send_files(store,weixin,clock,stop,budget,report):
         cutoff=consent(store,"media")
         if not cutoff or cutoff>=j["created"] or clock()-j["created"]>=WINDOW*1000 or not callable(sender):
             store.phase(j["rid"],"file_reply_ready","expired",now=clock(),ctx=None,body=None,outgoing_media=None)
-            report("media_rejected");continue
+            report("media_file_skipped");continue
         try:
             import base64
             from weixin import media_bytes
@@ -653,7 +657,7 @@ def send_files(store,weixin,clock,stop,budget,report):
             ctx=store.unseal(j["ctx"])
         except (BridgeError,ValueError,TypeError,KeyError,IndexError):
             store.phase(j["rid"],"file_reply_ready","cancelled",now=clock(),ctx=None,body=None,outgoing_media=None)
-            report("media_rejected");continue
+            report("media_file_skipped");continue
         # Payload removed before dispatch: even after a crash there's no replay.
         if not store.phase(j["rid"],"file_reply_ready","wx_sending",now=clock(),outgoing_media=None,fragment_count=1,fragment_next=0):continue
         try:
@@ -663,8 +667,9 @@ def send_files(store,weixin,clock,stop,budget,report):
             if receipt not in ("done","wx_accepted_unconfirmed"):raise BridgeError("invalid_wechat_send_receipt")
         except Exception:
             store.finish_wx(j["rid"],"wx_unknown",getattr(weixin,"last_send_diagnostic",None),now=clock())
-            report("media_rejected");raise
+            report("media_file_unknown");raise
         store.finish_wx(j["rid"],receipt,getattr(weixin,"last_send_diagnostic",None),now=clock())
+        report("media_file_confirmed" if receipt=="done" else "media_file_unconfirmed")
     return sent
 def attachment_payload(store,asset):
     import base64

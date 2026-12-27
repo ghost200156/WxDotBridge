@@ -24,7 +24,7 @@ class TaskMetricsTests(unittest.TestCase):
         self.s.phase(rid,"mailed","reply_ready",now=NOW+50)
         self.s.phase(rid,"reply_ready","wx_sending",now=NOW+60)
         self.s.finish_wx(rid,"done",None,now=NOW+70)
-        self.assertEqual(read_recent(self.s.c,"submitted"),[dict(rid=rid,created_ms=NOW-1,phase="done",mail_ms=20,reply_ms=30,return_ms=20,total_ms=70,retries=0,fragment_count=1,fragment_next=1)])
+        self.assertEqual(read_recent(self.s.c,"submitted"),[dict(rid=rid,created_ms=NOW-1,phase="done",mail_ms=20,reply_ms=30,return_ms=20,total_ms=70,retries=0,fragment_count=1,fragment_next=1,reply_matched=True,input_kind="unknown")])
     def test_old_schema_read_and_migration(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"fixture.sqlite"

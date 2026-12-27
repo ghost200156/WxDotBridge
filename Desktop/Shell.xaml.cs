@@ -29,6 +29,7 @@ public partial class Shell : Window
     readonly FrameworkElement[] pages;
     readonly RadioButton[] filters;
     State state = new() { Error = true };
+    string wizardAction="";
     string category = "all", primary = "", loadedCategory = "", appliedRequest = "";
     Job[] latestRows = [];
     bool jobsError;
@@ -225,11 +226,7 @@ public partial class Shell : Window
         if (current==1) UpdateJobs(s,requested);
 
         if (current==2) {
-        SetupTitle.Text=s.Error ? "状态暂不可用" : s.Busy ? "另一个窗口正在使用连接" : s.Enabled ? "已启用转发" :
-            s.Fresh ? "第一步，设置转发地址" : !s.Gmail ? "下一步，授权 Gmail" : !s.Wechat ? "下一步，绑定本人微信" : "连接已就绪，请确认转发";
-        SetupNote.Text=s.Error ? "请核对本目录 private-state 中的配置。应用不会覆盖已有身份。" :
-            s.Enabled ? "更换授权或清除连接前，请先暂停监听并停用转发。停用会关闭未完成的任务。" :
-            "使用本人 Gmail 和小牛马的专属 Dot 邮箱。授权后仍需手动确认转发并开始监听。";
+        UpdateWizard(s);
         NoticeScope.Content=s.NoticesEnabled?"关闭主动通知实验":"启用主动通知实验";
         MediaScope.Content=s.MediaEnabled?"关闭附件实验":"启用附件实验";
         NoticeScope.IsEnabled=!demo && s.Idle && (s.NoticesEnabled || s.Enabled && s.Natural && s.AppPassword);
@@ -283,6 +280,61 @@ public partial class Shell : Window
         Copy.IsEnabled=s.CopyText.Length>0;
         }
     }
+    void UpdateWizard(State s)
+    {
+        bool known=!s.Error;
+        bool address=known&&!s.Fresh;
+        bool mail=address&&s.Gmail;
+        bool wx=mail&&s.Wechat;
+        bool consent=wx&&s.Enabled;
+        bool listening=consent&&s.Active=="run"&&s.Running&&!s.Stopping&&!s.Backoff;
+        bool[] done=[address,mail,wx,consent,listening];
+        TextBlock[] steps=[Step1,Step2,Step3,Step4,Step5];
+        Border[] bars=[StepBar1,StepBar2,StepBar3,StepBar4,StepBar5];
+        string[] names=["地址","授权","绑定","确认","监听"];
+        int count=done.Count(x=>x);
+        for(int i=0;i<steps.Length;i++)
+        {
+            bool next=known&&!done[i]&&i==count;
+            bars[i].Background=FindBrush(done[i]?"Accent":next?"Amber":"Line");
+            steps[i].Text=$"{i+1} {names[i]}";
+            steps[i].Foreground=FindBrush(done[i]?"Accent":next?"Amber":"Secondary");
+            steps[i].FontWeight=next?FontWeights.SemiBold:FontWeights.Normal;
+            System.Windows.Automation.AutomationProperties.SetName(steps[i],names[i]+(done[i]?"，已完成":next?"，当前步骤":"，待完成"));
+        }
+        WizardProgress.Text=known?$"{count} / 5":"— / 5";
+        (string title,string note,string label,string action) =
+            s.Error?("状态暂不可用","请检查本机配置或文件权限；应用不会覆盖已有身份。","重新读取","refresh"):
+            s.Busy?("另一个窗口正在使用","请回到已经打开的窗口安全操作。","", ""):
+            s.Stopping?("正在安全停止","等待当前请求结束，不重发未确认任务。","",""):
+            s.Active=="run"&&!listening?("正在建立或恢复连接","请等待后台连接状态更新，不需要重复授权。","", ""):
+            s.Active=="run"&&listening?("全部完成 · 正在监听","本人微信的转发已启用。更换授权前需先暂停监听、停用转发。","查看运行诊断","diagnostics"):
+            s.Active!=""?("请完成当前操作","按本机窗口提示操作，取消后可从当前步骤继续。","",""):
+            !address?("第一步 · 设置转发地址","输入本人 Gmail 和小牛马专属 Dot 邮箱。只配置地址，不会开始转发。","设置邮箱","setup"):
+            !mail?("第二步 · 授权 Gmail","推荐使用应用专用密码；也可在下方选择 OAuth。输入授权信息前请核对本人邮箱。","授权 Gmail","gmail"):
+            !wx?("第三步 · 绑定本人微信","扫描本机显示的二维码并完成确认。"+(s.Cooldown>0?"微信冷却中，请稍后再试。":""),"扫码绑定","pair"):
+            !consent?("第四步 · 确认转发范围","核对专属 Dot 邮箱并手动确认；确认不会补发旧消息。","确认转发","enable"):
+            ("第五步 · 开始监听","所有本机配置已完成。点击开始监听才会连接服务并处理等待中的任务。","开始监听","run");
+        SetupTitle.Text=title;
+        SetupNote.Text=note;
+        wizardAction=action;
+        WizardAction.Content=label;
+        WizardAction.Visibility=VisibleWhen(action!="");
+        WizardAction.IsEnabled=action!=""&&(action is "refresh" or "diagnostics" || s.Idle&&
+            (action!="pair" || s.Cooldown==0)&&(action!="run" || s.Cooldown==0));
+        WizardCheck.IsEnabled=!s.Busy;
+        LocalCheck.Text=s.LocalCheckSummary.Length>0?s.LocalCheckSummary:
+            (s.Error?"无法读取本机状态。":demo?"离线示例：无真实凭据或网络连接。":"本机状态已读取；网络连通性请单独自检。");
+    }
+    void WizardActionClick(object sender,RoutedEventArgs e)
+    {
+        if (current!=2 || appliedRequest!=CurrentRequest || !WizardAction.IsEnabled) return;
+        if (wizardAction=="diagnostics") SetPage(3);
+        else if (wizardAction=="refresh") Refresh();
+        else if (wizardAction is "setup" or "gmail" or "pair" or "enable" or "run") Begin(wizardAction);
+    }
+    void WizardCheckClick(object sender,RoutedEventArgs e) => SetPage(3);
+
     Brush FindBrush(string key) => (Brush)FindResource(key);
     static string ActionName(string action) => action switch {
         "gmail" or "oauth"=>"正在授权 Gmail", "pair"=>"正在绑定微信", "setup"=>"正在设置邮箱",
@@ -363,6 +415,9 @@ public partial class Shell : Window
         JobTime.Text="创建于  "+j.Time;
         JobPhase.Content=j;
         JobInfo.Text=j.Description;
+        JobInputKind.Text="输入类型 · "+j.InputLabel;
+        JobLink.Text=j.LinkLabel;
+        JobLink.Foreground=FindBrush(j.ReplyMatched==true&&j.Source!="notice-v1"?"Accent":"Secondary");
         SendMs.Text=Job.Duration(j.MailMs);
         ReplyMs.Text=Job.Duration(j.ReplyMs);
         WxMs.Text=Job.Duration(j.ReturnMs);

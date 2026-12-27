@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 namespace WxDotBridge;
 
 public record Job(string Rid, string Phase, long? CreatedMs, int? MailMs, int? ReplyMs,
-    int? ReturnMs, int? TotalMs, int? Retries, int? FragmentCount, int? FragmentNext,string? Source=null)
+    int? ReturnMs, int? TotalMs, int? Retries, int? FragmentCount, int? FragmentNext,string? Source=null,
+    bool? ReplyMatched=null,string? InputKind=null)
 {
     public string Number => (Source=="notice-v1"?"通知 · ":"")+Rid[^8..].ToUpperInvariant();
     public string Time => CreatedMs is long stamp ? DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime().ToString("MM-dd  HH:mm") : "—";
@@ -40,6 +41,11 @@ public record Job(string Rid, string Phase, long? CreatedMs, int? MailMs, int? R
         "cancelled" => "已在发信前取消，系统不会再次发送。",
         "disabled" => "停用转发时已关闭。已提交的内容无法撤回。", _ => "暂无详情"
     };
+    public string InputLabel => InputKind switch {
+        "text"=>"文字", "image"=>"图片（实验）", "pdf"=>"PDF（实验）", "transcript"=>"微信已有语音转写", "notice"=>"主动通知（实验）", _=>"历史类型未知"
+    };
+    public string LinkLabel => Source=="notice-v1" || InputKind=="notice" ? "主动通知，不属于回复配对" :
+        ReplyMatched is true ? "回信已按任务编号匹配" : ReplyMatched is false ? "尚无已匹配回信" : "未保存匹配记录";
     public string Fragments => FragmentCount is null ? "—" : $"{FragmentNext} / {FragmentCount}";
     public static string Duration(int? value) => value switch {
         null => "—", <1000 => $"{value} ms", <60000 => $"{value/1000.0:0.##} 秒",
@@ -71,6 +77,7 @@ public sealed class State
     public Dictionary<string, System.Text.Json.JsonElement> Runtime { get; set; } = [];
     public string Diagnostic { get; set; } = "";
     public string PerformanceSummary { get; set; } = "";
+    public string LocalCheckSummary { get; set; } = "";
     [JsonPropertyName("copyText")] public string CopyText { get; set; } = "";
     public string Receipt { get; set; } = "";
     public string[] Messages { get; set; } = [];

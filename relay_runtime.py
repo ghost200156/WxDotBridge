@@ -207,7 +207,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                 # Verified replies already matched can still return via WX.
                 # No new Gmail traffic is attempted on an unsupported route.
                 if now>=deadline:
-                    core.process(store,None,send_wx,stop=stopping,send_mail=False,read_mail=False,wx_budget=8)
+                    core.process(store,None,send_wx,stop=stopping,send_mail=False,read_mail=False,wx_budget=8,report=lambda code:emit("media",code))
                     deadline=time.monotonic()+cycle_seconds
                 metric()
                 wake.wait(min(.1,max(0,deadline-time.monotonic())))
@@ -258,7 +258,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                     # Both mail channels can be cooling down; ready verified
                     # replies still travel independently via the same DB worker.
                     if not ran and not stopping():
-                        core.process(store,mail,send_wx,stop=stopping,send_mail=False,read_mail=False,wx_budget=8)
+                        core.process(store,mail,send_wx,stop=stopping,send_mail=False,read_mail=False,wx_budget=8,report=lambda code:emit("media",code))
                     increment("cycles")
                     update(last_cycle_ms=int((time.monotonic()-started)*1000))
                     deadline=min(time.monotonic()+cycle_seconds,*due.values())

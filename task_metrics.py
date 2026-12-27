@@ -40,7 +40,15 @@ def read_recent(conn,category="all",limit=100):
                            return_ms=_delta(matched,terminal) if _time(wx_claim) is not None and phase in ("done","wx_accepted_unconfirmed","wx_unknown") else None,
                            total_ms=_delta(enqueued,terminal),
                            retries=retries if type(retries) is int and retries>=0 else None)
-        if source=="notice-v1":row["source"]="notice-v1"
+        # Use only local metrics, not message bodies or provider IDs. Old records
+        # without timing are unknown; an active pre-match phase is definitive.
+        if source=="notice-v1":
+            row.update(source="notice-v1",input_kind="notice",reply_matched=None)
+        else:
+            match=True if _time(matched) is not None else (
+                False if phase in ("queued","media_queued","mail_sending","mail_unknown","mailed") else None)
+            row.update(reply_matched=match,input_kind="unknown")
+
         if type(fragment_count) is int and 1<=fragment_count<=8 and type(fragment_next) is int and 0<=fragment_next<=fragment_count:
             row.update(fragment_count=fragment_count,fragment_next=fragment_next)
         result.append(row)

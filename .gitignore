@@ -107,3 +107,10 @@
 !/OPTIONAL_CHANNELS.md
 !/test_v011_recovery.py
 !/test_v011_metrics.py
+!/test_v012_matching.py
+!/test_v012_media.py
+!/INSTALL.cmd
+!/install_windows.py
+!/build_windows_bundle.py
+!/test_install_windows.py
+!/WINDOWS_INSTALL.md

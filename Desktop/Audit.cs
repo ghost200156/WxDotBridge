@@ -82,6 +82,7 @@ public partial class Shell
                         JobSearch.Clear();
                         Jobs.SelectedIndex=2;
                         Require(detailed?.Review==true && !CancelJob.IsVisible,"unknown state");
+                        Require(JobLink.Text=="回信已按任务编号匹配","persisted reply association");
                         Capture("tasks"); ShowJobs("review");break;
                     case 2:
                         Require(jobs.Count==2 && jobs.All(j=>j.Review),"review");
@@ -103,6 +104,7 @@ public partial class Shell
                         Require(jobs.Count==state.Confirmed,"confirmed");
                         SetPage(2);break;
                     case 8:
+                        Require(WizardProgress.Text=="4 / 5" && wizardAction=="run","wizard readiness");
                         Capture("connections"); SetPage(3);break;
                     case 9:
                         Begin("diagnose");break;
@@ -119,7 +121,7 @@ public partial class Shell
                         Capture("compact-connections");SetPage(3);break;
                     case 14:
                         Capture("compact-diagnostics");
-                        File.AppendAllText(Path.Combine(auditPath,"qa.txt"),"PASS  four pages, compact, filters, local search, safe retry UI guards, details, pause, cancellation, diagnostics (offline)\n");
+                        File.AppendAllText(Path.Combine(auditPath,"qa.txt"),"PASS  four pages, compact, filters, local search, safe retry UI guards, reply association, wizard readiness, details, pause, cancellation, diagnostics (offline)\n");
                         allowClose=true;Close();return;
                 }
                 step=n+1;
