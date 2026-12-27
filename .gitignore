@@ -116,3 +116,5 @@
 !/WINDOWS_INSTALL.md
 !/test_v013_updates.py
 !/test_v013_reliability.py
+!/support_legacy_update.py
+!/verify_legacy_update.py
