@@ -96,6 +96,8 @@ class Store:
                 self.c.execute("ALTER TABLE jobs ADD COLUMN fragment_count INTEGER")
             if "fragment_next" not in columns:
                 self.c.execute("ALTER TABLE jobs ADD COLUMN fragment_next INTEGER")
+            if "outgoing_media" not in columns:
+                self.c.execute("ALTER TABLE jobs ADD COLUMN outgoing_media BLOB")
     @contextlib.contextmanager
     def tx(self):
         self.c.execute("BEGIN IMMEDIATE")
@@ -163,15 +165,22 @@ class Store:
             if not msgs and not cursor:return 0
             raise BridgeError("invalid_poll_no_cursor")
         n=0
+        media_since=consent(self,"media")
         with self.tx():
             for m in msgs:
                 x=accepted(m,owner,bot,since,now,natural=natural)
-                if not x:continue
-                mid,body,ctx,ts=x
+                if x:
+                    mid,body,ctx,ts=x
+                    phase="queued"
+                else:
+                    extra=media_candidate(m,owner,bot,max(since,media_since),now) if natural and media_since else None
+                    if not extra:continue
+                    mid,ctx,ts,phase,body=extra
                 rid=uuid.uuid4().hex
-                changed=self.c.execute("INSERT OR IGNORE INTO jobs(rid,dedup,created,phase,ctx,body) VALUES(?,?,?,'queued',?,?)",(rid,digest(bot,owner,mid),ts,self.seal(ctx),self.seal(body))).rowcount
+                changed=self.c.execute("INSERT OR IGNORE INTO jobs(rid,dedup,created,phase,ctx,body) VALUES(?,?,?,?,?,?)",(rid,digest(bot,owner,mid),ts,phase,self.seal(ctx),self.seal(body))).rowcount
                 if changed:
                     self.c.execute("INSERT INTO job_metrics(rid,enqueued_ms,retries) VALUES(?,?,0)",(rid,now))
+                if changed:capture_context(self,ts,ctx,now)
                 n+=changed
             self.put("cursor",cursor)
         return n
@@ -210,16 +219,16 @@ class Store:
     def record_disabled(self,now=None):
         """Call inside the exclusive bulk-disable transaction BEFORE phases change."""
         if not self.c.in_transaction:raise BridgeError("disable_transaction_required")
-        self._terminal_many("phase IN ('queued','mailed','reply_ready','mail_sending','wx_sending')",(),int(time.time()*1000) if now is None else now)
+        self._terminal_many("phase IN ('queued','media_queued','mailed','reply_ready','file_reply_ready','mail_sending','wx_sending')",(),int(time.time()*1000) if now is None else now)
 
     def cancel_queued(self,rid,now=None):
         # Backend must hold exclusive stopped-worker lock. CAS additionally
         # prevents cancellation of a concurrently claimed/sent task.
         if not isinstance(rid,str) or not re.fullmatch(r"[0-9a-f]{32}",rid):return False
-        return self.phase(rid,"queued","cancelled",now=now,body=None,ctx=None)
+        return self.phase(rid,"queued","cancelled",now=now,body=None,ctx=None) or self.phase(rid,"media_queued","cancelled",now=now,body=None,ctx=None)
 
     def phase(self,rid,old,new,*,now=None,safe_retry=False,**fields):
-        if not set(fields)<=set("ctx body thread sent_id inbound_id fragment_count fragment_next".split()):raise ValueError
+        if not set(fields)<=set("ctx body thread sent_id inbound_id fragment_count fragment_next outgoing_media".split()):raise ValueError
         if safe_retry and (old,new)!=("mail_sending","queued"):raise ValueError
         now=int(time.time()*1000) if now is None else now
         args=[new,*fields.values(),rid,old]
@@ -250,9 +259,9 @@ class Store:
         # dies after the network call but before this transaction commits,
         # recovery sees wx_sending and will never repeat that fragment.
         with self.tx():
-            row=self.c.execute("SELECT fragment_count,fragment_next FROM jobs WHERE rid=? AND phase='wx_sending'",(rid,)).fetchone()
+            row=self.c.execute("SELECT fragment_count,fragment_next,outgoing_media FROM jobs WHERE rid=? AND phase='wx_sending'",(rid,)).fetchone()
             if row is None:raise BridgeError("unexpected_wechat_send_state")
-            count,index=row
+            count,index,outgoing=row
             if count is None and index is None:
                 count,index=1,0
             if type(count) is not int or type(index) is not int or not 1<=count<=MAX_FRAGMENTS or not 0<=index<count:
@@ -263,25 +272,30 @@ class Store:
                     self.c.execute("UPDATE jobs SET phase='reply_ready',fragment_count=?,fragment_next=? WHERE rid=? AND phase='wx_sending'",(count,index,rid))
                     self.put("last_wx_response",json.dumps(safe_wx_diagnostic(diagnostic)))
                     return
+                if outgoing is not None:
+                    self.c.execute("UPDATE jobs SET phase='file_reply_ready',body=NULL,fragment_count=1,fragment_next=0 WHERE rid=? AND phase='wx_sending'",(rid,))
+                    self.put("last_wx_response",json.dumps(safe_wx_diagnostic(diagnostic)));return
             elif phase=="wx_accepted_unconfirmed" and index+1<count:
                 # The attempted part might have been delivered. No retry and
                 # no later fragment: continuity can no longer be established.
                 phase="wx_unknown"
-            self.c.execute("UPDATE jobs SET phase=?,body=NULL,ctx=NULL,fragment_count=?,fragment_next=? WHERE rid=? AND phase='wx_sending'",(phase,count,index,rid))
+            self.c.execute("UPDATE jobs SET phase=?,body=NULL,ctx=NULL,outgoing_media=NULL,fragment_count=?,fragment_next=? WHERE rid=? AND phase='wx_sending'",(phase,count,index,rid))
             self._metric(rid,"terminal_ms",int(time.time()*1000) if now is None else now)
             self.put("last_wx_response",json.dumps(safe_wx_diagnostic(diagnostic)))
     def sweep(self,now):
         with self.tx():
-            self._terminal_many("created<=? AND phase IN ('queued','mailed','reply_ready')",(now-WINDOW*1000,),now)
-            self.c.execute("UPDATE jobs SET phase='expired',ctx=NULL,body=NULL WHERE created<=? AND phase IN ('queued','mailed','reply_ready')",(now-WINDOW*1000,))
+            if self.get("notice_context_v1") and notice_context(self,now) is None:self.c.execute("DELETE FROM meta WHERE k='notice_context_v1'")
+            self._terminal_many("created<=? AND phase IN ('queued','media_queued','mailed','reply_ready','file_reply_ready')",(now-WINDOW*1000,),now)
+            self.c.execute("UPDATE jobs SET phase='expired',ctx=NULL,body=NULL,outgoing_media=NULL WHERE created<=? AND phase IN ('queued','media_queued','mailed','reply_ready','file_reply_ready')",(now-WINDOW*1000,))
             self.c.execute("UPDATE jobs SET body=NULL,ctx=NULL WHERE phase IN ('mail_unknown','wx_unknown') AND created<?",(now-WINDOW*1000,))
+            self.c.execute("UPDATE jobs SET outgoing_media=NULL WHERE outgoing_media IS NOT NULL AND phase NOT IN ('reply_ready','file_reply_ready','wx_sending')")
             self.c.execute("DELETE FROM jobs WHERE created<?",(now-7*WINDOW*1000,))
             self.c.execute("DELETE FROM job_metrics WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE jobs.rid=job_metrics.rid)")
     def recover(self):
         with self.tx():
             self._terminal_many("phase IN ('mail_sending','wx_sending')",(),int(time.time()*1000))
             self.c.execute("UPDATE jobs SET phase='mail_unknown',body=NULL,ctx=NULL WHERE phase='mail_sending'")
-            self.c.execute("UPDATE jobs SET phase='wx_unknown',body=NULL,ctx=NULL WHERE phase='wx_sending'")
+            self.c.execute("UPDATE jobs SET phase='wx_unknown',body=NULL,ctx=NULL,outgoing_media=NULL WHERE phase='wx_sending'")
 
 def fragment_reply(text):
     """Deterministic UTF-8 split. Single replies retain existing presentation."""
@@ -349,7 +363,7 @@ def _send_ready(store,weixin,clock,stop,budget=None):
         while j is not None and j["phase"]=="reply_ready":
             if stop() or (budget is not None and sent>=budget):return sent
             if clock()-j["created"]>=WINDOW*1000:
-                store.phase(j["rid"],"reply_ready","expired",now=clock(),body=None,ctx=None)
+                store.phase(j["rid"],"reply_ready","expired",now=clock(),body=None,ctx=None,outgoing_media=None)
                 break
             ctx=store.unseal(j["ctx"])
             body,request_id=_fragment_for(store,j)
@@ -358,7 +372,7 @@ def _send_ready(store,weixin,clock,stop,budget=None):
                 store.phase(j["rid"],"wx_sending","reply_ready",now=clock());return sent
             # Recheck expiration immediately before the network boundary.
             if clock()-j["created"]>=WINDOW*1000:
-                store.phase(j["rid"],"wx_sending","expired",now=clock(),body=None,ctx=None)
+                store.phase(j["rid"],"wx_sending","expired",now=clock(),body=None,ctx=None,outgoing_media=None)
                 break
             try:
                 sent+=1
@@ -388,7 +402,7 @@ def _pending_read_window(store,budget,cursor):
 
 
 def process(store,mail,weixin,clock=lambda:int(time.time()*1000),stop=None,*,send_mail=True,read_mail=True,
-            send_budget=None,read_budget=None,read_cursor=None,wx_budget=None):
+            send_budget=None,read_budget=None,read_cursor=None,wx_budget=None,report=lambda _:None):
     # Budgets limit per-pass external operations, not total retained history.
     # Defaults remain compatible with deterministic/offline callers.
     for b in (send_budget,read_budget,wx_budget):
@@ -424,6 +438,7 @@ def process(store,mail,weixin,clock=lambda:int(time.time()*1000),stop=None,*,sen
                 raise BridgeError("mail_write_outcome_unknown") from None
             raise
         store.phase(j["rid"],"mail_sending","mailed",now=clock(),body=None,thread=thread,sent_id=msgid)
+    if send_mail and not stop() and (send_budget is None or len(queued)<send_budget):process_media(store,mail,weixin,clock,stop,(max(1,send_budget-len(queued)) if send_budget is not None else None),report)
     pending=_pending_read_window(store,read_budget,read_cursor) if read_mail else ()
     if pending:
         # App-password IMAP adapter may reuse one read-only session across
@@ -448,9 +463,17 @@ def process(store,mail,weixin,clock=lambda:int(time.time()*1000),stop=None,*,sen
                 if read_cursor is not None:
                     read_cursor[:]=[(j["created"],rid)]
                 if reply:
-                    mid,body=reply
+                    asset=None
+                    if len(reply)==3:mid,body,asset=reply
+                    else:mid,body=reply
+                    attachment=None
+                    cutoff=consent(store,"media")
+                    if asset is not None and cutoff and j["created"]>cutoff:
+                        try:attachment=attachment_payload(store,asset)
+                        except BridgeError:pass
+                    if attachment is not None:body+="\n\n（附件将另行尝试回传，未收到请查看 Gmail。）"
                     payload,count=_reply_payload(store,body)
-                    store.phase(j["rid"],"mailed","reply_ready",now=clock(),body=payload,inbound_id=mid,fragment_count=count,fragment_next=0)
+                    store.phase(j["rid"],"mailed","reply_ready",now=clock(),body=payload,inbound_id=mid,fragment_count=count,fragment_next=0,outgoing_media=attachment)
         finally:
             close=getattr(replies,"close",None)
             if callable(close):close()
@@ -458,5 +481,194 @@ def process(store,mail,weixin,clock=lambda:int(time.time()*1000),stop=None,*,sen
         close=getattr(mail,"close",None)
         if callable(close):close()
     if wx_budget is None or wx_used<wx_budget:
-        _send_ready(store,weixin,clock,stop,None if wx_budget is None else wx_budget-wx_used)
+        wx_used+=_send_ready(store,weixin,clock,stop,None if wx_budget is None else wx_budget-wx_used)
+    if not stop() and (wx_budget is None or wx_used<wx_budget):send_files(store,weixin,clock,stop,None if wx_budget is None else wx_budget-wx_used,report)
 
+
+NOTICE_KINDS={"task":"任务完成","job":"岗位通知","interview":"面试提醒"}
+NOTICE_WINDOW=30*60*1000
+NOTICE_CONTEXT=23*60*60*1000
+NOTICE_PERIOD=60*1000
+NOTICE_TOPIC=re.compile(r"\[WXD-NOTIFY:(task|job|interview):([0-9a-f]{32})\]")
+def consent(store,feature):
+    """Optional scopes are explicit, versioned and tied to the existing binding."""
+    if feature not in ("notices","media"):return 0
+    try:
+        raw=store.get(feature+"_v1")
+        if not raw or store.get("enabled")!="yes" or store.get("mail_transport")!="app-password" or store.get("chat_policy")!="natural":return 0
+        x=json.loads(raw)
+        if x.get("identity")!=store.get("identity") or not x.get("identity"):return 0
+        cutoff=x.get("since")
+        return cutoff if type(cutoff) is int and cutoff>0 and cutoff>=int(store.get("enabled_since","0") or "0") else 0
+    except (ValueError,TypeError,AttributeError):return 0
+def set_scope(store,feature,allow,now):
+    if feature not in ("notices","media") or not store.get("identity"):raise BridgeError("invalid_optional_scope")
+    with store.tx():
+        if allow:store.put(feature+"_v1",json.dumps(dict(identity=store.get("identity"),since=now)))
+        else:store.c.execute("DELETE FROM meta WHERE k=?",(feature+"_v1",))
+        if feature=="notices":store.c.execute("DELETE FROM meta WHERE k='notice_context_v1'")
+        if feature=="media" and not allow:
+            store.c.execute("UPDATE jobs SET phase='cancelled',body=NULL,ctx=NULL,outgoing_media=NULL WHERE phase IN ('media_queued','file_reply_ready')")
+            store.c.execute("UPDATE jobs SET outgoing_media=NULL WHERE outgoing_media IS NOT NULL")
+def capture_context(store,ts,ctx,now):
+    # Must run in the same commit as the accepted owner message & cursor.
+    since=consent(store,"notices")
+    if not since or not since<ts<=now or now-ts>=NOTICE_CONTEXT:return
+    prev=notice_context(store,now)
+    if prev and prev[0]>=ts:return
+    store.put("notice_context_v1",json.dumps(dict(when=ts,token=ctx,identity=store.get("identity"))))
+def notice_context(store,now):
+    since=consent(store,"notices")
+    if not since:return
+    try:
+        x=json.loads(store.get("notice_context_v1") or "{}")
+        t,c=x["when"],x["token"]
+        if x["identity"]!=store.get("identity") or not isinstance(c,str) or not 0<len(c)<=16384:return
+        if type(t) is int and since<t<=now and now-t<NOTICE_CONTEXT:return t,c,since
+    except (ValueError,TypeError,AttributeError,KeyError):pass
+def notices(store,mail,weixin,clock,stop):
+    """One explicit low-rate push, no Gmail write, no extension of context window."""
+    ctx=notice_context(store,clock())
+    getter=getattr(mail,"notices",None)
+    if not ctx or not callable(getter) or stop():return
+    now=clock()
+    # A terminal or uncertain notice is still a send attempt. Never retry it.
+    if store.c.execute("SELECT 1 FROM jobs WHERE thread='notice-v1' AND created>? LIMIT 1",(now-NOTICE_PERIOD,)).fetchone():return
+    if store.c.execute("SELECT COUNT(*) FROM jobs WHERE thread='notice-v1' AND created>?",(now-WINDOW*1000,)).fetchone()[0]>=12:return
+    def seen(ident):return store.c.execute("SELECT 1 FROM jobs WHERE dedup=?",(digest("notice-v1",ident),)).fetchone() is not None
+    for kind,ident,body,received in getter(max(ctx[2],now-NOTICE_WINDOW),now,stop=stop,seen=seen):
+        if stop():return
+        current=notice_context(store,clock())
+        if not current:return
+        if kind not in NOTICE_KINDS or type(received) is not int or not max(current[2],clock()-NOTICE_WINDOW)<received<=clock():continue
+        if not isinstance(ident,str) or not re.fullmatch("[0-9a-f]{32}",ident) or not isinstance(body,str):continue
+        body=body.strip()
+        text="【"+NOTICE_KINDS[kind]+"】\n"+body
+        if not body or len(text.encode("utf8"))>MAX_WX_BYTES:continue
+        dedup=digest("notice-v1",ident)
+        rid=dedup[:32]
+        with store.tx():
+            inserted=store.c.execute("INSERT OR IGNORE INTO jobs(rid,dedup,created,phase,thread,fragment_count,fragment_next) VALUES(?,?,?,'wx_sending','notice-v1',1,0)",(rid,dedup,clock())).rowcount
+            if inserted:store.c.execute("INSERT INTO job_metrics(rid,enqueued_ms,wx_claim_ms,retries) VALUES(?,?,?,0)",(rid,clock(),clock()))
+        if not inserted:continue
+        if stop() or not notice_context(store,clock()):
+            store.phase(rid,"wx_sending","expired",now=clock());return
+        try:
+            ack=weixin.send(current[1],text,rid)
+            if ack not in ("done","wx_accepted_unconfirmed"):raise BridgeError("invalid_wechat_send_receipt")
+        except Exception:
+            store.finish_wx(rid,"wx_unknown",getattr(weixin,"last_send_diagnostic",None),now=clock())
+            raise
+        store.finish_wx(rid,ack,getattr(weixin,"last_send_diagnostic",None),now=clock());return
+
+def media_candidate(m,owner,bot,since,now):
+    # Only one new direct attachment (optional single caption) or service
+    # transcript. Reuse original strict envelope validation, not a second
+    # identity/forwarding policy.
+    if not isinstance(m,dict) or m.get("message_state")!=2:return
+    items=m.get("item_list")
+    if not isinstance(items,list) or not 1<=len(items)<=2 or any(not isinstance(i,dict) for i in items):return
+    flags=("ref_msg","forward_msg","forwarded","forward_info","forward_message","is_forwarded")
+    if any(i.get("ref_msg") is not None or any(i.get(k) for k in flags[1:]) for i in items):return
+    captions=[i for i in items if type(i.get("type")) is int and i["type"]==1]
+    other=[i for i in items if type(i.get("type")) is int and i["type"] in (2,3,4)]
+    if len(captions)>1 or len(other)!=1 or len(captions)+1!=len(items):return
+    caption=""
+    if captions:
+        t=captions[0].get("text_item")
+        if not isinstance(t,dict) or not isinstance(t.get("text"),str):return
+        caption=t["text"]
+        try:
+            if len(caption.encode("utf8"))>4000:return
+        except UnicodeError:return
+    typ=other[0]["type"];item=other[0].get({2:"image_item",3:"voice_item",4:"file_item"}[typ])
+    if not isinstance(item,dict):return
+    checked=accepted(dict(m,item_list=[{"type":1,"text_item":{"text":caption or "attachment"}}]),owner,bot,since,now,natural=True)
+    if not checked:return
+    mid,_,ctx,ts=checked
+    if typ==3:
+        transcript=item.get("text")
+        if not isinstance(transcript,str) or not transcript.strip():return
+        body="【微信语音转写，未经校对】\n"+transcript.strip()+("\n"+caption if caption else "")
+        try:
+            if len(body.encode("utf8"))>MAX_TEXT_BYTES:return
+        except UnicodeError:return
+        return mid,ctx,ts,"queued",body
+    from weixin import media_reference
+    try:media=media_reference(typ,item)
+    except BridgeError:return
+    return mid,ctx,ts,"media_queued",json.dumps(dict(caption=caption.strip(),reference=media),ensure_ascii=False)
+def process_media(store,mail,weixin,clock,stop,budget,report):
+    # Existing v0.9.1 bootstrap treats media_queued as unfinished. If older
+    # code is selected unexpectedly, it cannot send the encrypted descriptor
+    # as a normal prompt, because it never queries this new queue phase.
+    getter=getattr(weixin,"download_media",None)
+    sender=getattr(mail,"send_attachment",None)
+    for j in store.rows("media_queued",limit=1):
+        if stop():return
+        cutoff=consent(store,"media")
+        if not cutoff or j["created"]<=cutoff or not callable(getter) or not callable(sender):
+            store.phase(j["rid"],"media_queued","cancelled",now=clock(),body=None,ctx=None)
+            report("media_rejected");continue
+        if clock()-j["created"]>=WINDOW*1000:
+            store.phase(j["rid"],"media_queued","expired",now=clock(),body=None,ctx=None);continue
+        try:
+            request=json.loads(store.unseal(j["body"]))
+            asset=getter(request["reference"])
+            caption=request["caption"]
+        except (BridgeError,ValueError,TypeError,KeyError):
+            store.phase(j["rid"],"media_queued","cancelled",now=clock(),body=None,ctx=None)
+            report("media_rejected");continue
+        if stop():return
+        if clock()-j["created"]>=WINDOW*1000 or not consent(store,"media"):
+            store.phase(j["rid"],"media_queued","expired",now=clock(),body=None,ctx=None);continue
+        if not store.phase(j["rid"],"media_queued","mail_sending",now=clock()):continue
+        try:
+            thread,msgid=sender(j["rid"],caption,asset)
+            if not thread or not msgid:raise BridgeError("missing_mail_receipt")
+        except PreSendNetworkError:
+            store.phase(j["rid"],"mail_sending","cancelled",now=clock(),body=None,ctx=None)
+            report("media_rejected")
+            raise
+        except Exception:
+            store.phase(j["rid"],"mail_sending","mail_unknown",now=clock(),body=None,ctx=None)
+            raise
+        store.phase(j["rid"],"mail_sending","mailed",now=clock(),body=None,thread=thread,sent_id=msgid)
+
+def send_files(store,weixin,clock,stop,budget,report):
+    sender=getattr(weixin,"send_file",None);sent=0
+    for j in store.rows("file_reply_ready",limit=1):
+        if stop():return sent
+        cutoff=consent(store,"media")
+        if not cutoff or cutoff>=j["created"] or clock()-j["created"]>=WINDOW*1000 or not callable(sender):
+            store.phase(j["rid"],"file_reply_ready","expired",now=clock(),ctx=None,body=None,outgoing_media=None)
+            report("media_rejected");continue
+        try:
+            import base64
+            from weixin import media_bytes
+            fmt,encoded=json.loads(store.unseal(j["outgoing_media"]))
+            if len(encoded)>180000:raise BridgeError("media_size")
+            asset=media_bytes(base64.b64decode(encoded,validate=True),fmt)
+            if len(asset[3])>128*1024:raise BridgeError("media_size")
+            ctx=store.unseal(j["ctx"])
+        except (BridgeError,ValueError,TypeError,KeyError,IndexError):
+            store.phase(j["rid"],"file_reply_ready","cancelled",now=clock(),ctx=None,body=None,outgoing_media=None)
+            report("media_rejected");continue
+        # Payload removed before dispatch: even after a crash there's no replay.
+        if not store.phase(j["rid"],"file_reply_ready","wx_sending",now=clock(),outgoing_media=None,fragment_count=1,fragment_next=0):continue
+        try:
+            sent+=1
+            receipt=sender(ctx,asset,digest("wx-file-v1",j["rid"])[:32],
+                           stop=lambda:stop() or clock()-j["created"]>=WINDOW*1000)
+            if receipt not in ("done","wx_accepted_unconfirmed"):raise BridgeError("invalid_wechat_send_receipt")
+        except Exception:
+            store.finish_wx(j["rid"],"wx_unknown",getattr(weixin,"last_send_diagnostic",None),now=clock())
+            report("media_rejected");raise
+        store.finish_wx(j["rid"],receipt,getattr(weixin,"last_send_diagnostic",None),now=clock())
+    return sent
+def attachment_payload(store,asset):
+    import base64
+    from weixin import media_bytes
+    typ,subtype,name,raw=asset
+    if media_bytes(raw,subtype)!=asset or len(raw)>128*1024:raise BridgeError("media_size")
+    return store.seal(json.dumps([subtype,base64.b64encode(raw).decode("ascii")]))

@@ -108,6 +108,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
     attempts={"smtp":0,"imap":0}
     due={"smtp":time.monotonic(),"imap":time.monotonic()}
     deadline=time.monotonic()
+    next_notice=0.0
     main_error=None
     pause_recorded=False
     def persist_observed_pause():
@@ -165,7 +166,12 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                         try:
                             core.process(store,mail,send_wx,stop=stopping,
                                          send_mail=(channel=="smtp"),read_mail=(channel=="imap"),
-                                         send_budget=4,read_budget=16,read_cursor=read_cursor,wx_budget=8)
+                                         send_budget=4,read_budget=16,read_cursor=read_cursor,wx_budget=8,report=lambda code:emit("media",code))
+                            if channel=="imap" and time.monotonic()>=next_notice and core.notice_context(store,millis()):
+                                next_notice=time.monotonic()+60
+                                try:core.notices(store,mail,send_wx,millis,stopping)
+                                except (SessionPaused,core.ReadNetworkError):raise
+                                except core.BridgeError:emit("notice","notice_rejected")
                         except exc:
                             if channel=="imap":close_mail()
                             attempts[channel]+=1

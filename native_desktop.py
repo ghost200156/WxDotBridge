@@ -61,6 +61,8 @@ def allowed(action,s):
     if action in ("gmail","oauth","pair","forget_wechat","forget_gmail"):return not s["enabled"]
     if action=="disable":return s["enabled"]
     if action=="cancel_job":return True
+    if action in ("media_off","notices_off"):return True
+    if action in ("media_on","notices_on"):return s["enabled"] and s.get("chat_policy")=="natural" and s.get("mode")=="app-password"
     if not (s["gmail"] and s["wechat"]):return False
     if action=="enable":return not s["enabled"]
     if action=="natural_mode":return s["enabled"] and s.get("chat_policy")!="natural"
@@ -110,6 +112,8 @@ class Session:
                 old=self.runtime.get("received",0)
                 self.runtime=ui.sanitize_runtime(value)
                 self.local_receipts+=max(0,self.runtime.get("received",0)-old)
+            elif kind=="notice":self.events.put("主动通知未通过校验或回传结果不明；未自动重发。")
+            elif kind=="media":self.events.put("有一条附件未成功处理，未自动重发；可在确认原因后重新发送。")
             elif kind=="diagnostic":self.diagnostic=ui.sanitize_diagnostic(value)
             elif kind=="running":self.running=True
             elif kind=="warning":self.events.put("有需要核对的任务，请查看消息任务。")
@@ -204,6 +208,7 @@ class Session:
             owner=ui.mask(s.get("owner")),dot=ui.mask(s.get("dot")),appPassword=s.get("mode")=="app-password",
             route=s.get("gmail_route","unknown"),cooldown=ui.safe_int(s.get("cooldown")) or 0,
             observed_n=timings["n"],observed_p50=timings["p50"],observed_p95=timings["p95"],
+            media_enabled=bool(s.get("media")),notices_enabled=bool(s.get("notices")),
             **self.updates.view(),counts=safe_counts,rows=rows,runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
             copyText=ui.diagnostic_clipboard(s,runtime,diag),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)

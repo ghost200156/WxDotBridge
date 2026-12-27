@@ -3,13 +3,14 @@ import argparse, hashlib, io, json, os, sqlite3, subprocess, sys, tempfile
 from contextlib import closing
 from pathlib import Path
 import update_engine as u
-BASE="4e768486e47cf07e1eede915c986c5952939a0d4"
+BASES={"0.9.0":"4e768486e47cf07e1eede915c986c5952939a0d4","0.9.1":"b9f4ee4f19e91ecf7c7c1db99340ff8653acf4cc"}
 CHILD=r'''
 import contextlib,json,sqlite3,sys
 from pathlib import Path
 import update_engine as old,desktop_boot as boot
 home=Path.cwd().resolve()
-assert boot.HOME==home and old.BASE_VERSION=="0.9.0"
+base=sys.argv[3]
+assert boot.HOME==home and old.BASE_VERSION==base
 db=home/"private-state"/"state.db";db.parent.mkdir()
 with contextlib.closing(sqlite3.connect(db)) as con:
     con.executescript("CREATE TABLE jobs(phase TEXT); INSERT INTO jobs VALUES('mailed');CREATE TABLE meta(k,v);INSERT INTO meta VALUES('cursor','fixture-only');")
@@ -39,16 +40,16 @@ nd=boot.use(target);assert nd.HOME==home and nd.ROOT==target and nd.Session().ba
 # Smoke-test the selected WPF assembly using synthetic demo state, never the live transport.
 sys.argv=["native_desktop.py","--smoke-test"]
 assert nd.main()==0
-assert old.rollback(home)=="0.9.0" and db.read_bytes()==before
-print("PASS original 0.9.0 bootstrap ->",expected,"-> rollback; pending queue deferred; instance guard; unchanged synthetic DB/cursor; real signed slot and WPF entry")
+assert old.rollback(home)==base and db.read_bytes()==before
+print("PASS original",base,"bootstrap ->",expected,"-> rollback; pending queue deferred; instance guard; unchanged synthetic DB/cursor; real signed slot and WPF entry")
 '''
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--github",action="store_true");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--github",action="store_true");p.add_argument("--base",choices=BASES,default="0.9.1");args=p.parse_args()
     root=Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix=".verify-release-",dir=root) as d:
         dest=Path(d)
         for name in ("desktop_boot.py","update_engine.py"):
-            source=subprocess.check_output(["git","show",BASE+":"+name],cwd=root)
+            source=subprocess.check_output(["git","show",BASES[args.base]+":"+name],cwd=root)
             (dest/name).write_bytes(source)
         if not args.github:
             b=(root/"dist"/u.ASSET).read_bytes()
@@ -57,5 +58,5 @@ def main():
                   "assets":[{"name":u.ASSET,"state":"uploaded","id":1,"size":len(b),"digest":"sha256:"+u.sha(b)}]}
             (dest/"mock-release.json").write_text(json.dumps(meta));(dest/"signed-input.zip").write_bytes(b)
         (dest/"rehearse.py").write_text(CHILD,encoding="utf8")
-        return subprocess.run([sys.executable,"-B","-E","-X","utf8",str(dest/"rehearse.py"),"online" if args.github else "offline",u.BASE_VERSION],cwd=dest,timeout=150).returncode
+        return subprocess.run([sys.executable,"-B","-E","-X","utf8",str(dest/"rehearse.py"),"online" if args.github else "offline",u.BASE_VERSION,args.base],cwd=dest,timeout=150).returncode
 if __name__=="__main__":raise SystemExit(main())

@@ -6,12 +6,12 @@ using System.Text.Json.Serialization;
 namespace WxDotBridge;
 
 public record Job(string Rid, string Phase, long? CreatedMs, int? MailMs, int? ReplyMs,
-    int? ReturnMs, int? TotalMs, int? Retries, int? FragmentCount, int? FragmentNext)
+    int? ReturnMs, int? TotalMs, int? Retries, int? FragmentCount, int? FragmentNext,string? Source=null)
 {
-    public string Number => Rid[^8..].ToUpperInvariant();
+    public string Number => (Source=="notice-v1"?"通知 · ":"")+Rid[^8..].ToUpperInvariant();
     public string Time => CreatedMs is long stamp ? DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime().ToString("MM-dd  HH:mm") : "—";
     public string Label => Phase switch {
-        "queued" => "排队中", "mail_sending" => "正在发信", "mailed" => "等待回复",
+        "queued" => "排队中", "media_queued" => "附件待处理", "file_reply_ready" => "附件待回传", "mail_sending" => "正在发信", "mailed" => "等待回复",
         "reply_ready" => "待回传", "wx_sending" => "正在回传", "done" => "服务已确认",
         "mail_unknown" => "发信未知", "wx_unknown" => "回传未知", "wx_accepted_unconfirmed" => "回执待核对",
         "cancelled" => "已取消", "expired" => "已过期", "disabled" => "已停用", _ => "未知状态"
@@ -21,6 +21,8 @@ public record Job(string Rid, string Phase, long? CreatedMs, int? MailMs, int? R
     public string Color => Review ? "#995209" : Closed ? "#5C7078" : Phase=="done" ? "#057558" : "#305EAA";
     public string Tint => Review ? "#FFF2D8" : Closed ? "#ECF1F3" : Phase=="done" ? "#DFF6EA" : "#E7EFFD";
     public string Description => Phase switch {
+        "media_queued" => "等待本地校验附件，尚未提交邮件。",
+        "file_reply_ready" => "正文已获接口确认，待尝试回传附件。",
         "queued" => "邮件尚未提交。暂停监听后，可以取消这条任务。",
         "mail_sending" => "正在向 Gmail 提交请求，请等待当前操作结束。",
         "mailed" => "邮件已提交，正在等待与本任务匹配的 Dot 回信。",
@@ -75,10 +77,12 @@ public sealed class State
     public string UpdatePending { get; set; } = "";
     public bool UpdateEnabled { get; set; }
     public bool UpdateBusy { get; set; }
+    public bool MediaEnabled { get; set; }
+    public bool NoticesEnabled { get; set; }
     public bool Idle => !Error && !Busy && Active=="";
     public bool Ready => Gmail && Wechat;
     public int Count(params string[] keys) => keys.Sum(k=>Counts.GetValueOrDefault(k));
-    public int Pending => Count("queued","mail_sending","mailed","reply_ready","wx_sending");
+    public int Pending => Count("queued","media_queued","file_reply_ready","mail_sending","mailed","reply_ready","wx_sending");
     public int Review => Count("mail_unknown","wx_unknown","wx_accepted_unconfirmed");
     public int Confirmed => Count("done");
     public int Closed => Count("cancelled","disabled","expired");

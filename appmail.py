@@ -28,6 +28,7 @@ MAX_BODY = 262144
 # Use the known inbox only. Header search remains on Gmail; no mailbox-wide fetch.
 FIELDS = ("FROM TO SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES AUTHENTICATION-RESULTS "
           "CC BCC AUTO-SUBMITTED REPLY-TO SENDER RECEIVED RECEIVED-SPF DELIVERED-TO")
+NOTICE_FIELDS=FIELDS+" DKIM-SIGNATURE DATE"
 UID = re.compile(rb"[1-9][0-9]{0,9}")
 MODE = "smtp-imap-v1"
 SESSION_TTL=25
@@ -143,6 +144,7 @@ class AppMail:
             except BridgeError:raise
             except Exception:raise BridgeError("app_password_authorization_required") from None
         self._password=_normalize_password(password)
+        self._store=store
         self._owner_thread=threading.get_ident()
         self._batch_active=False
         self._session=None
@@ -232,6 +234,21 @@ class AppMail:
             if refused!={}:raise BridgeError("smtp_delivery_rejected_or_unknown")
         return MODE,mid
 
+    def send_attachment(self,rid,caption,asset):
+        from weixin import media_bytes
+        kind,subtype,name,data=asset
+        if media_bytes(data,"pdf" if kind=="application" else subtype)!=asset:raise BridgeError("media_format_not_supported")
+        if not isinstance(caption,str) or len(caption.encode("utf8"))>4000:raise BridgeError("media_caption")
+        _valid(rid,RID)
+        msg=EmailMessage(policy=policy.SMTP)
+        msg["From"]=self.owner;msg["To"]=self.dot;msg["Date"]=formatdate(localtime=False,usegmt=True)
+        msg["Subject"]="[WXD:"+rid+"]";mid=_message_id(self.owner,rid);msg["Message-ID"]=mid
+        msg.set_content(caption or "请查看此微信附件，并用文字回复。")
+        msg.add_attachment(data,maintype=kind,subtype=subtype,filename=name)
+        with self._smtp() as service:
+            if service.send_message(msg,from_addr=self.owner,to_addrs=[self.dot])!={}:raise BridgeError("smtp_delivery_rejected_or_unknown")
+        return MODE,mid
+
     def _receipt(self,job):
         rid=_valid(job["rid"],RID)
         parent=_message_id(self.owner,rid)
@@ -263,9 +280,19 @@ class AppMail:
             # Validate again on full content in case the mailbox changed during fetch.
             msg2=BytesParser(policy=policy.default).parsebytes(raw2)
             if not _reply_header_ok(msg2,self.owner,self.dot,rid,parent):continue
+            from core import consent
+            since=consent(self._store,"media") if self._store is not None else 0
+            asset=_reply_media(msg2) if since and job["created"]>since else None
             try:body=_plain_reply(raw2)
-            except BridgeError:continue
+            except BridgeError:
+                if asset is None:
+                    if not (since and job["created"]>since and any(msg2.iter_attachments())):continue
+                    body="收到含附件的回复，但附件不符合本机转发格式或大小限制；请查看 Gmail 原邮件。"
+                else:body="附件请在微信接收；如未收到，请查看 Gmail 原邮件。"
+            if asset is None and since and job["created"]>since and any(msg2.iter_attachments()) and "Gmail 原邮件" not in body:
+                body+="\n\n（此回复含未转发的附件，请查看 Gmail 原邮件。）"
             if stop():return None
+            if asset is not None:return uid.decode("ascii"),body,asset
             return uid.decode("ascii"),body
         return None
 
@@ -273,6 +300,43 @@ class AppMail:
         self._receipt(job)  # retain pre-network receipt rejection
         with self._imap() as c:
             return self._reply_on(c,job,lambda:False)
+
+    def notices(self,since,now,stop=lambda:False,seen=lambda _:False):
+        # Narrow server SEARCH; verify exact headers before reading a body.
+        # Separate bounded session so this cannot contaminate ordinary replies.
+        from datetime import datetime,timezone,timedelta
+        start=datetime.fromtimestamp(since/1000,tz=timezone.utc)-timedelta(days=2)
+        months=("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
+        date=f"{start.day:02}-{months[start.month-1]}-{start.year:04}"
+        self._thread_check()
+        self.close()
+        if stop():return
+        with self._imap() as c:
+            ids=_ok(c.uid("SEARCH",None,"FROM",_quoted_ascii(self.dot),"HEADER","Subject",_quoted_ascii("[WXD-NOTIFY:"),"SINCE",date),"gmail_notice_search_failed")
+            for uid in _notice_uids(ids):
+                if stop():return
+                head=_ok(c.uid("FETCH",uid,"(UID RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER.FIELDS ("+NOTICE_FIELDS+")]<0."+str(MAX_HEADER)+">)"),"gmail_notice_header_failed")
+                receive=_notice_time(head)
+                if receive is None or not since<receive<=now:continue
+                raw=_literal(head,uid,True)
+                if raw is None:continue
+                message=BytesHeaderParser(policy=policy.default).parsebytes(raw)
+                try:match=_notice_header(message,self.owner,self.dot)
+                except BridgeError:continue
+                if not match or not _notice_signed_date(message,since,now) or stop() or seen(match[1]):continue
+                full=_ok(c.uid("FETCH",uid,"(UID RFC822.SIZE INTERNALDATE BODY.PEEK[]<0."+str(MAX_BODY)+">)"),"gmail_notice_body_failed")
+                if _notice_time(full)!=receive:continue
+                raw2=_literal(full,uid,False)
+                if raw2 is None:continue
+                message=BytesParser(policy=policy.default).parsebytes(raw2)
+                try:valid=_notice_header(message,self.owner,self.dot)==match and _notice_signed_date(message,since,now)
+                except BridgeError:valid=False
+                if not valid:continue
+                # Standalone pushes must remain short & pure text, not process attachments.
+                if message.is_multipart() or message.get_content_type()!="text/plain" or message.get_filename():continue
+                try:body=_plain_reply(raw2)
+                except BridgeError:continue
+                yield (*match,body,receive)
 
     def _thread_check(self):
         if threading.get_ident()!=self._owner_thread:
@@ -363,3 +427,94 @@ def login(cfg,store):
         store.put("gmail_app_password",json.dumps({"owner":owner,"dot":dot,"password":secret}))
         store.put("mail_transport","app-password")
         store.put("gmail_credentials","")
+
+def _notice_header(msg,owner,dot):
+    # Require exactly the configured addresses and Gmail's receiving trace.
+    # An auth result alone is insufficient for standalone messages: also
+    # require a valid DKIM identity in the Dotmail sender's exact domain.
+    from mail import _auth_results,_auth_properties,_one,_no_extra_recipients,MSGID
+    from core import NOTICE_TOPIC
+    if msg.defects or not _gmail_auth_trace(msg,owner):return
+    h=_header_map(_items(msg))
+    if not _only_addr(h,"from",dot) or not _only_addr(h,"to",owner) or not _no_extra_recipients(h):return
+    for n in ("reply-to","sender"):
+        if h.get(n) and not _only_addr(h,n,dot):return
+    if h.get("in-reply-to") or h.get("references"):return
+    if not MSGID.fullmatch(_one(h,"message-id")) or not _auth_results(h,dot):return
+    vals=[_auth_properties(x) for x in h.get("authentication-results",[]) if re.match(r"^\s*mx\.google\.com\s*;",x,re.I)]
+    domains={dot.rsplit("@",1)[1],"dotmail.com"}
+    if len(vals)!=1 or vals[0] is None:return
+    passed=False
+    for clause in vals[0].split(";")[1:]:
+        if not re.match(r"^\s*dkim\s*=\s*pass(?:\s|$)",clause,re.I):continue
+        ids=re.findall(r"(?:^|\s)header\.i\s*=\s*([^\s;]+)",clause,re.I)
+        if len(ids)==1 and ids[0].startswith("@") and ids[0][1:].lower() in domains:passed=True
+    if not passed:return
+    # Demand the Gmail DKIM pass refers to a signature that authenticated the
+    # routing-critical headers and the complete body (no partial body length).
+    for line in h.get("dkim-signature",[]):
+        fields={}
+        for part in line.replace("\r","").replace("\n","").split(";"):
+            if not part.strip():continue
+            k,eq,v=part.strip().partition("=")
+            if not eq or k in fields:break
+            fields[k]=v.strip()
+        else:
+            sig=re.sub(r"\s+","",fields.get("b",""))
+            covered=set(fields.get("h","").lower().replace(" ","").split(":"))
+            if fields.get("d","").lower() not in domains or fields.get("a","").lower() not in ("rsa-sha256","ed25519-sha256") or "l" in fields or not {"from","to","subject","message-id","date"}<=covered:continue
+            if len(sig)<16:continue
+            for clause in vals[0].split(";")[1:]:
+                if not re.match(r"^\s*dkim\s*=\s*pass(?:\s|$)",clause,re.I):continue
+                b=re.findall(r"(?:^|\s)header\.b\s*=\s*([A-Za-z0-9+/=]+)(?=\s|$)",clause)
+                ids=re.findall(r"(?:^|\s)header\.i\s*=\s*([^\s;]+)",clause,re.I)
+                if len(b)==1 and len(b[0])>=6 and sig.startswith(b[0]) and ids==["@"+fields["d"].lower()]:break
+            else:continue
+            break
+    else:return
+    m=NOTICE_TOPIC.fullmatch(_one(h,"subject"))
+    return m.groups() if m else None
+def _notice_signed_date(msg,since,now):
+    from email.utils import parsedate_to_datetime
+    from mail import _one
+    try:
+        stamp=parsedate_to_datetime(_one(_header_map(_items(msg)),"date"))
+        return stamp.tzinfo is not None and since < int(stamp.timestamp()*1000) <= now+60_000
+    except (ValueError,TypeError,OverflowError):return False
+def _notice_time(data):
+    # IMAP INTERNALDATE, not attacker-controlled Date, and strict timezone.
+    from datetime import datetime
+    if not isinstance(data,list):return
+    meta=[x[0] for x in data if isinstance(x,tuple) and len(x)==2]
+    if len(meta)!=1 or not isinstance(meta[0],bytes):return
+    matched=re.findall(rb'\bINTERNALDATE "([0-9 ]{2}-[A-Za-z]{3}-[0-9]{4} [0-9:]{8} [+-][0-9]{4})"',meta[0])
+    if len(matched)!=1:return
+    try:
+        raw=matched[0].strip().decode("ascii")
+        months=("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
+        month=months.index(raw.split("-")[1].title())+1
+        return int(datetime.strptime(re.sub(r"-(?:[A-Za-z]{3})-",f"-{month:02}-",raw,count=1),"%d-%m-%Y %H:%M:%S %z").timestamp()*1000)
+    except (ValueError,OverflowError):return
+def _notice_uids(data):
+    if not isinstance(data,list) or len(data)!=1 or not isinstance(data[0],bytes) or len(data[0])>3000:return []
+    ids=data[0].split()
+    if len(ids)>256 or len(set(ids))!=len(ids) or any(not UID.fullmatch(n) for n in ids):return []
+    return sorted(ids,key=int,reverse=True)[:6]
+
+
+def _reply_media(message):
+    """One bounded attachment, returned only after the caller matched a trusted reply."""
+    from weixin import media_bytes
+    if not message.is_multipart() or message.defects:return
+    parts=list(message.iter_attachments())
+    if len(parts)!=1:return
+    p=parts[0]
+    if p.is_multipart() or p.get_content_disposition()!="attachment":return
+    mime=p.get_content_type()
+    fmt={"image/png":"png","image/jpeg":"jpeg","application/pdf":"pdf"}.get(mime)
+    if not fmt:return
+    try:
+        raw=p.get_payload(decode=True)
+        if p.defects or not isinstance(raw,bytes) or not 0<len(raw)<=128*1024:return
+        return media_bytes(raw,fmt)
+    except (BridgeError,ValueError,TypeError):return

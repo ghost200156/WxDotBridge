@@ -1,8 +1,8 @@
 """Presentation-only status model and privacy-safe event vocabulary."""
 import re
 from core import BridgeError
-ACTIONS={"natural_mode":"切换自然私聊","gmail":"Gmail 应用密码授权","oauth":"Gmail OAuth 授权","pair":"微信扫码绑定","enable":"启用转发","run":"监听","disable":"停用转发","forget_gmail":"清除本机 Gmail 授权","forget_wechat":"清除本机微信绑定"}
-PHASES={"queued":"待发","mail_sending":"发信中","mailed":"待回信","reply_ready":"待回传","wx_sending":"回传中","done":"服务确认","wx_accepted_unconfirmed":"已提交·待确认","mail_unknown":"发信未知","wx_unknown":"回传未知","expired":"过期","disabled":"停用"}
+ACTIONS={"media_on":"启用附件实验","media_off":"关闭附件实验","notices_on":"启用通知实验","notices_off":"关闭通知实验","natural_mode":"切换自然私聊","gmail":"Gmail 应用密码授权","oauth":"Gmail OAuth 授权","pair":"微信扫码绑定","enable":"启用转发","run":"监听","disable":"停用转发","forget_gmail":"清除本机 Gmail 授权","forget_wechat":"清除本机微信绑定"}
+PHASES={"file_reply_ready":"附件待回传","media_queued":"附件待处理","queued":"待发","mail_sending":"发信中","mailed":"待回信","reply_ready":"待回传","wx_sending":"回传中","done":"服务确认","wx_accepted_unconfirmed":"已提交·待确认","mail_unknown":"发信未知","wx_unknown":"回传未知","expired":"过期","disabled":"停用"}
 ERRORS={
 "gmail_smtp_pre_send_network_interrupted":"Gmail 连接在提交前中断，邮件任务仍待发送；恢复后继续处理。",
 "gmail_imap_read_network_interrupted":"Gmail 读取回信中断，等待网络恢复；不会再次发送原请求。",
@@ -139,7 +139,7 @@ def recent_rows(raw):
         if not isinstance(rid,str) or not re.fullmatch(r"[a-f0-9]{32}",rid) or not isinstance(phase,str) or phase not in PHASES:continue
         t=row.get("created_ms")
         if type(t) is not int or not 0<=t<=253402300799999:t=None
-        item=dict(rid=rid,phase=phase,created_ms=t,**{k:safe_int(row.get(k)) for k in ("mail_ms","reply_ms","return_ms","total_ms","retries")})
+        item=dict(rid=rid,phase=phase,created_ms=t,source="notice-v1" if row.get("source")=="notice-v1" else "request",**{k:safe_int(row.get(k)) for k in ("mail_ms","reply_ms","return_ms","total_ms","retries")})
         fc,fn=row.get("fragment_count"),row.get("fragment_next")
         if type(fc) is int and 1<=fc<=8 and type(fn) is int and 0<=fn<=fc:
             item.update(fragment_count=fc,fragment_next=fn)

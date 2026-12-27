@@ -218,6 +218,10 @@ public partial class Shell : Window
         SetupNote.Text=s.Error ? "请核对本目录 private-state 中的配置。应用不会覆盖已有身份。" :
             s.Enabled ? "更换授权或清除连接前，请先暂停监听并停用转发。停用会关闭未完成的任务。" :
             "使用本人 Gmail 和小牛马的专属 Dot 邮箱。授权后仍需手动确认转发并开始监听。";
+        NoticeScope.Content=s.NoticesEnabled?"关闭主动通知实验":"启用主动通知实验";
+        MediaScope.Content=s.MediaEnabled?"关闭附件实验":"启用附件实验";
+        NoticeScope.IsEnabled=!demo && s.Idle && (s.NoticesEnabled || s.Enabled && s.Natural && s.AppPassword);
+        MediaScope.IsEnabled=!demo && s.Idle && (s.MediaEnabled || s.Enabled && s.Natural && s.AppPassword);
         Address.Text=s.Fresh ? "设置发件 Gmail 和专属 Dot 邮箱" : s.Owner+"   →   "+s.Dot;
         Setup.Visibility=VisibleWhen(s.Fresh);
         Setup.IsEnabled=s.Idle;
@@ -312,7 +316,7 @@ public partial class Shell : Window
         Details.Visibility=VisibleWhen(j!=null);
         SelectHint.Visibility=VisibleWhen(j==null);
         if (j==null) { detailed=null; return; }
-        CancelJob.Visibility=VisibleWhen(j.Phase=="queued");
+        CancelJob.Visibility=VisibleWhen(j.Phase is "queued" or "media_queued");
         CancelJob.IsEnabled=state.Idle || (state.Active=="run"&&!state.Stopping);
         CancelJob.Content=state.Active=="run" ? "先暂停监听" : "取消排队任务";
         if (detailed==j) return;
@@ -355,7 +359,7 @@ public partial class Shell : Window
     void CancelJobClick(object sender,RoutedEventArgs e)
     {
         if (state.Active=="run") { Begin("stop"); return; }
-        if (!state.Idle || Jobs.SelectedItem is not Job { Phase:"queued" } j) return;
+        if (!state.Idle || Jobs.SelectedItem is not Job { Phase:"queued" or "media_queued" } j) return;
         if (Confirm("取消排队任务",$"确认取消 {j.Number}？仅在邮件尚未提交时生效，取消后不会再次发送。","取消任务"))
             Begin("cancel_job",j.Rid);
     }
@@ -382,6 +386,13 @@ public partial class Shell : Window
         if (action=="stop") { ClearPrompt(); Log("已请求安全停止。"); }
         else Log(ActionName(action)+"…");
         Refresh();
+    }
+    void OptionalClick(object sender,RoutedEventArgs e)
+    {
+        if(demo || !state.Idle)return;
+        string key=(string)((Button)sender).Tag;
+        bool active=key=="media"?state.MediaEnabled:state.NoticesEnabled;
+        Begin(key+(active?"_off":"_on"));
     }
     void UpdateClick(object sender,RoutedEventArgs e)
     {

@@ -2,10 +2,10 @@
 from pathlib import Path
 import json, sqlite3, contextlib, re
 from bridge import config, dpapi, exclusive, millis, binding, fingerprint
-from core import Store, BridgeError, process, safe_wx_diagnostic
+from core import Store, BridgeError, process, safe_wx_diagnostic, set_scope
 
 BASE=Path(__file__).resolve().parent/"private-state"
-PHASES={"queued","mailed","reply_ready","done","expired","mail_unknown","wx_unknown","mail_sending","wx_sending","disabled","wx_accepted_unconfirmed","cancelled"}
+PHASES={"media_queued","file_reply_ready","queued","mailed","reply_ready","done","expired","mail_unknown","wx_unknown","mail_sending","wx_sending","disabled","wx_accepted_unconfirmed","cancelled"}
 
 def busy(base):
     import msvcrt
@@ -30,7 +30,7 @@ def snapshot(base=BASE):
         # No token/password blobs selected. Only flags, mode and aggregate counts.
         with contextlib.closing(sqlite3.connect((base/"state.db").resolve().as_uri()+"?mode=ro",uri=True,timeout=.15)) as c:
             decode=dpapi()[1]
-            flags=dict(c.execute("SELECT k,v FROM meta WHERE k IN ('enabled','mail_transport','last_wx_response','chat_policy','wx_pause_until')"))
+            flags=dict(c.execute("SELECT k,v FROM meta WHERE k IN ('enabled','mail_transport','last_wx_response','chat_policy','wx_pause_until','notices_v1','media_v1','identity','enabled_since')"))
             if "wx_pause_until" in flags:
                 out["cooldown"]=max(0,(int(decode(flags["wx_pause_until"]) or "0")-millis()+999)//1000)
             out["enabled"]=decode(flags["enabled"])=="yes" if "enabled" in flags else False
@@ -38,6 +38,11 @@ def snapshot(base=BASE):
             policy=decode(flags["chat_policy"]) if "chat_policy" in flags else "prefix"
             if policy not in ("prefix","natural"):raise BridgeError("natural_chat_state_invalid")
             out["chat_policy"]=policy
+            for feature in ("media","notices"):
+                try:
+                    item=json.loads(decode(flags[feature+"_v1"]))
+                    out[feature]=out["enabled"] and item.get("identity")==decode(flags["identity"]) and type(item.get("since")) is int and item["since"]>0 and item["since"]>=int(decode(flags["enabled_since"]) or "0") and out["mode"]=="app-password" and policy=="natural"
+                except (ValueError,KeyError,TypeError,AttributeError):out[feature]=False
 
             if "last_wx_response" in flags:
                 try: out["last_wx_response"]=safe_wx_diagnostic(json.loads(decode(flags["last_wx_response"])))
@@ -73,11 +78,12 @@ def persist_pause(s):
 def disable(s,forget=""):
     with s.tx():
         s.put("enabled","no");s.put("enabled_since","");s.put("cursor","")
+        s.c.execute("DELETE FROM meta WHERE k IN ('media_v1','notices_v1','notice_context_v1')")
         s.record_disabled()
         # Preserve uncertain delivery and dedup records; never resend.
         s.c.execute("UPDATE jobs SET phase='mail_unknown',body=NULL,ctx=NULL WHERE phase='mail_sending'")
-        s.c.execute("UPDATE jobs SET phase='wx_unknown',body=NULL,ctx=NULL WHERE phase='wx_sending'")
-        s.c.execute("UPDATE jobs SET phase='disabled',body=NULL,ctx=NULL WHERE phase IN ('queued','mailed','reply_ready')")
+        s.c.execute("UPDATE jobs SET phase='wx_unknown',body=NULL,ctx=NULL,outgoing_media=NULL WHERE phase='wx_sending'")
+        s.c.execute("UPDATE jobs SET phase='disabled',body=NULL,ctx=NULL,outgoing_media=NULL WHERE phase IN ('queued','media_queued','mailed','reply_ready','file_reply_ready')")
         if forget=="gmail":
             s.c.execute("DELETE FROM meta WHERE k IN ('gmail_app_password','gmail_credentials','mail_transport')")
         elif forget=="wechat":
@@ -172,6 +178,15 @@ def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=Fa
                 check_cancel(cancel)
                 s.activate_natural(ident,millis())
                 emit("success","已启用自然私聊模式，尚未启动监听");return
+            if name in ("media_on","media_off","notices_on","notices_off"):
+                feature,setting=name.split("_")
+                if setting=="off":set_scope(s,feature,False,millis());return
+                if s.get("enabled")!="yes" or s.get("chat_policy")!="natural" or s.get("mail_transport")!="app-password" or s.get("identity")!=ident:
+                    raise BridgeError("optional_scope_requires_app_password_natural_chat")
+                words=("允许此机器人把本人新私聊中单张 PNG/JPEG、PDF 或官方语音转写发送到固定 Dot 邮箱。每件附件上限 2 MiB；匹配的 Dot 回复中的单个 PNG/JPEG/PDF 附件尝试回传，上限 128 KiB；未验证 Dot 实际读图或微信文件送达能力。不转发此前、其他人或群聊的文件。"
+                    if feature=="media" else "试验性主动通知：允许已配置的 Dot 邮箱发出严格主题的任务、岗位或面试通知，使用最近本人新私聊的有效上下文回传。依赖 Gmail 的认证结果；未验真机主动推送。")
+                if ask("confirm",dict(text=words+" 请输入完整 Dot 邮箱以确认。",expected=cfg["dot_email"]))!=cfg["dot_email"]:raise BridgeError("not_confirmed")
+                check_cancel(cancel);set_scope(s,feature,True,millis());return
             if name!="run":raise BridgeError("unknown_action")
             if s.get("enabled")!="yes" or not s.get("enabled_since") or s.get("identity")!=ident:raise BridgeError("forwarding_disabled")
             from weixin import WX,SessionPaused

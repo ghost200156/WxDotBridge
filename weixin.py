@@ -93,7 +93,7 @@ def _network_failure(exc):
 def request(base, endpoint, *, body=None, query=None, token=None, timeout=15):
     # Do not use ambient HTTP proxies, follow redirects, or disable TLS validation.
     origin = allowed_base(base)
-    if endpoint not in ('get_bot_qrcode', 'get_qrcode_status', 'getupdates', 'sendmessage'):
+    if endpoint not in ('get_bot_qrcode', 'get_qrcode_status', 'getupdates', 'sendmessage', 'getuploadurl'):
         raise BridgeError('wechat_invalid_endpoint')
     url = origin + '/ilink/bot/' + endpoint
     if query:
@@ -333,6 +333,13 @@ class WX:
             if endpoint=='sendmessage':self.last_send_diagnostic=send_response_shape(value,'rejected_or_malformed')
             raise
 
+    def send_file(self,ctx,asset,rid,stop=lambda:False):
+        self.last_send_diagnostic=send_response_shape(None,"not_attempted")
+        return upload_file(self,ctx,asset,rid,stop=stop)
+
+    def download_media(self,ref):
+        return download_media(ref)
+
     def poll(self, cursor):
         if not isinstance(cursor, str) or len(cursor) > 500_000:
             raise BridgeError('wechat_invalid_cursor')
@@ -349,3 +356,194 @@ class WX:
                    'message_type': 2, 'message_state': 2, 'context_token': ctx,
                    'item_list': [{'type': 1, 'text_item': {'text': text}}]}
         return self._call('sendmessage', {'msg': message}, 20)
+
+MAX_MEDIA=2*1024*1024
+CDN="https://novac2c.cdn.weixin.qq.com/c2c/download"
+def _media_key(value,hex_key=None):
+    import binascii
+    try:
+        if hex_key is not None:
+            if not isinstance(hex_key,str) or not re.fullmatch(r"[0-9a-fA-F]{32}",hex_key):raise ValueError
+            return bytes.fromhex(hex_key)
+        if not isinstance(value,str) or len(value)>64:raise ValueError
+        data=base64.b64decode(value,validate=True)
+        if len(data)==16:return data
+        if len(data)==32 and re.fullmatch(rb"[0-9a-fA-F]{32}",data):return bytes.fromhex(data.decode("ascii"))
+    except (ValueError,binascii.Error,UnicodeError):pass
+    raise BridgeError("media_invalid_key")
+def _media_url(value):
+    if not safe_string(value,16000):raise BridgeError("media_invalid_url")
+    try:
+        p=urllib.parse.urlsplit(value)
+        if (p.scheme!="https" or p.hostname!="novac2c.cdn.weixin.qq.com" or p.port not in (None,443) or p.username or p.password
+            or p.path!="/c2c/download" or p.fragment or not p.query):raise ValueError
+        query=urllib.parse.parse_qs(p.query,strict_parsing=True,max_num_fields=1)
+        if set(query)!={"encrypted_query_param"} or len(query["encrypted_query_param"])!=1 or not safe_string(query["encrypted_query_param"][0],8192):raise ValueError
+        return CDN+"?"+urllib.parse.urlencode({"encrypted_query_param":query["encrypted_query_param"][0]})
+    except ValueError:raise BridgeError("media_invalid_url") from None
+def media_reference(typ,item):
+    if typ not in (2,4) or not isinstance(item,dict):raise BridgeError("media_type")
+    media=item.get("media")
+    if not isinstance(media,dict):raise BridgeError("media_reference")
+    key=_media_key(media.get("aes_key"),item.get("aeskey") if typ==2 else None)
+    url=media.get("full_url")
+    if not url:
+        query=media.get("encrypt_query_param")
+        if not safe_string(query,8192):raise BridgeError("media_invalid_url")
+        url=CDN+"?"+urllib.parse.urlencode({"encrypted_query_param":query})
+    url=_media_url(url)
+    fmt="image";size=None;md5=None
+    if typ==4:
+        name=item.get("file_name");n=item.get("len")
+        if not isinstance(name,str) or not 0<len(name)<=255 or not isinstance(n,str) or not re.fullmatch(r"[1-9][0-9]{0,7}",n):raise BridgeError("media_file_metadata")
+        fmt={".png":"png",".jpg":"jpeg",".jpeg":"jpeg",".pdf":"pdf"}.get("."+name.rsplit(".",1)[-1].lower())
+        size=int(n);md5=item.get("md5")
+        if not fmt or size>MAX_MEDIA:raise BridgeError("media_file_type_or_size")
+        if md5 is not None and (not isinstance(md5,str) or not re.fullmatch(r"[a-fA-F0-9]{32}",md5)):raise BridgeError("media_checksum")
+    else:
+        size_cipher=item.get("mid_size")
+        if size_cipher is not None and (type(size_cipher) is not int or not 0<size_cipher<=MAX_MEDIA+16):raise BridgeError("media_size")
+    return dict(url=url,key=key.hex(),format=fmt,size=size,md5=md5)
+def _pixel_bounds(w,h):
+    return type(w) is int and type(h) is int and 0<w<=8192 and 0<h<=8192 and w*h<=16_000_000
+def _png(data):
+    import struct,zlib
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):return False
+    off=8;first=True;image=False;compressed=[];expected=0
+    while off+12<=len(data):
+        n,tag=struct.unpack_from(">I4s",data,off);end=off+12+n
+        if end>len(data) or n>MAX_MEDIA: return False
+        content=data[off+8:off+8+n]
+        if zlib.crc32(tag+content)&0xffffffff!=struct.unpack_from(">I",data,off+8+n)[0]:return False
+        if first:
+            if tag!=b"IHDR" or n!=13:return False
+            w,h,depth,colour,compression,filtration,interlace=struct.unpack(">2I5B",content)
+            if not _pixel_bounds(w,h) or depth not in (1,2,4,8,16) or colour not in (0,2,3,4,6) or compression or filtration or interlace!=0:return False
+            channels={0:1,2:3,3:1,4:2,6:4}[colour]
+            if depth not in ({0:{1,2,4,8,16},2:{8,16},3:{1,2,4,8},4:{8,16},6:{8,16}}[colour]):return False
+            expected=h*(1+(w*channels*depth+7)//8)
+            if expected>32*1024*1024:return False
+            first=False
+        elif tag==b"IHDR":return False
+        if tag==b"IDAT":image=True;compressed.append(content)
+        if tag==b"IEND":
+            if n!=0 or not image or end!=len(data):return False
+            try:
+                decoder=zlib.decompressobj();seen=0
+                for buf in compressed:
+                    while buf:
+                        out=decoder.decompress(buf,65536);seen+=len(out)
+                        if seen>expected or decoder.unused_data:return False
+                        buf=decoder.unconsumed_tail
+                return decoder.eof and seen==expected
+            except zlib.error:return False
+        off=end
+    return False
+def _jpeg(data):
+    if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):return False
+    i=2
+    while i<len(data)-4:
+        if data[i]!=255:return False
+        while i<len(data) and data[i]==255:i+=1
+        if i>=len(data)-2:return False
+        mark=data[i];i+=1
+        if mark in (0xd9,0xda) or i+2>len(data):return False
+        n=int.from_bytes(data[i:i+2],"big")
+        if n<2 or i+n>len(data):return False
+        if mark in (0xc0,0xc1,0xc2):
+            if n<8:return False
+            h=int.from_bytes(data[i+3:i+5],"big");w=int.from_bytes(data[i+5:i+7],"big")
+            return _pixel_bounds(w,h)
+        i+=n
+    return False
+def media_bytes(data,fmt):
+    if not isinstance(data,bytes) or not 0<len(data)<=MAX_MEDIA:raise BridgeError("media_size")
+    if fmt in ("image","png") and _png(data):return ("image","png","wechat-image.png",data)
+    if fmt in ("image","jpeg") and _jpeg(data):return ("image","jpeg","wechat-image.jpg",data)
+    if fmt=="pdf" and re.match(rb"%PDF-[12]\.[0-9]\r?\n",data) and data.rstrip().endswith(b"%%EOF"):return ("application","pdf","wechat-file.pdf",data)
+    raise BridgeError("media_format_not_supported")
+def _cdn_read(url):
+    req=urllib.request.Request(_media_url(url),headers={"Accept":"application/octet-stream","User-Agent":BOT_AGENT,"Accept-Encoding":"identity"})
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context()),_NoRedirect())
+    try:
+        with opener.open(req,timeout=12) as r:
+            if r.status!=200 or r.headers.get("Content-Encoding","identity")!="identity":raise BridgeError("media_download")
+            end=time.monotonic()+25;parts=[];n=0
+            while True:
+                if time.monotonic()>=end:raise BridgeError("media_timeout")
+                b=r.read(min(65536,MAX_MEDIA+17-n))
+                if not b:break
+                n+=len(b)
+                if n>MAX_MEDIA+16:raise BridgeError("media_size")
+                parts.append(b)
+        return b"".join(parts)
+    except (urllib.error.URLError,OSError,ValueError):raise BridgeError("media_download") from None
+def download_media(ref,get=_cdn_read):
+    import hashlib
+    from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+    from cryptography.hazmat.primitives import padding
+    if not isinstance(ref,dict) or set(ref)!={"url","key","format","size","md5"}:raise BridgeError("media_reference")
+    url=_media_url(ref["url"]);key=_media_key(None,ref["key"])
+    encrypted=get(url)
+    if not isinstance(encrypted,bytes) or not 0<len(encrypted)<=MAX_MEDIA+16 or len(encrypted)%16:raise BridgeError("media_cipher")
+    try:
+        d=Cipher(algorithms.AES(key),modes.ECB()).decryptor()
+        unpad=padding.PKCS7(128).unpadder();raw=unpad.update(d.update(encrypted)+d.finalize())+unpad.finalize()
+    except ValueError:raise BridgeError("media_cipher") from None
+    if ref["size"] is not None and len(raw)!=ref["size"]:raise BridgeError("media_size")
+    if ref["md5"] and hashlib.md5(raw,usedforsecurity=False).hexdigest()!=ref["md5"].lower():raise BridgeError("media_checksum")
+    return media_bytes(raw,ref["format"])
+
+def _upload_url(value,filekey):
+    if not safe_string(value,16000):raise BridgeError("media_upload_url")
+    try:
+        p=urllib.parse.urlsplit(value)
+        if p.scheme!="https" or p.hostname!="novac2c.cdn.weixin.qq.com" or p.port not in (None,443) or p.username or p.password or p.path!="/c2c/upload" or p.fragment:raise ValueError
+        q=urllib.parse.parse_qs(p.query,strict_parsing=True,max_num_fields=2)
+        if set(q)!={"encrypted_query_param","filekey"} or q["filekey"]!=[filekey] or len(q["encrypted_query_param"])!=1 or not safe_string(q["encrypted_query_param"][0],8192):raise ValueError
+        return "https://novac2c.cdn.weixin.qq.com/c2c/upload?"+urllib.parse.urlencode({"encrypted_query_param":q["encrypted_query_param"][0],"filekey":filekey})
+    except ValueError:raise BridgeError("media_upload_url") from None
+def _cdn_upload(url,filekey,cipher):
+    req=urllib.request.Request(_upload_url(url,filekey),data=cipher,headers={"Content-Type":"application/octet-stream","User-Agent":BOT_AGENT},method="POST")
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context()),_NoRedirect())
+    try:
+        with opener.open(req,timeout=15) as r:
+            value=r.headers.get_all("x-encrypted-param") or []
+            if r.status!=200 or len(value)!=1 or not safe_string(value[0],8192):raise BridgeError("media_upload_unknown")
+            return value[0]
+    except (urllib.error.URLError,OSError,ValueError):raise BridgeError("media_upload_unknown") from None
+def upload_file(wx,ctx,asset,rid,stop=lambda:False,put=_cdn_upload):
+    """Upload exactly once, then one file item; never silently retry uncertain data."""
+    import hashlib
+    from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+    from cryptography.hazmat.primitives import padding
+    kind,subtype,name,raw=asset
+    if kind not in ("image","application") or media_bytes(raw,"pdf" if kind=="application" else subtype)!=asset or len(raw)>128*1024:raise BridgeError("media_size")
+    if not safe_string(ctx,16384) or not re.fullmatch("[a-f0-9]{32}",rid):raise BridgeError("media_context")
+    if time.monotonic()<wx._pause_until:raise SessionPaused()
+    key=secrets.token_bytes(16);filekey=secrets.token_hex(16)
+    pad=padding.PKCS7(128).padder();encrypt=Cipher(algorithms.AES(key),modes.ECB()).encryptor()
+    cipher=encrypt.update(pad.update(raw)+pad.finalize())+encrypt.finalize()
+    checksum=hashlib.md5(raw,usedforsecurity=False).hexdigest()
+    if stop():raise BridgeError("media_stopped")
+    # Use FILE for PNG/JPEG/PDF so there's no undocumented thumbnail requirement.
+    request_data=dict(filekey=filekey,media_type=3,to_user_id=wx._owner,rawsize=len(raw),
+                  rawfilemd5=checksum,filesize=len(cipher),no_need_thumb=True,aeskey=key.hex(),
+                  base_info={"channel_version":CHANNEL_VERSION,"bot_agent":BOT_AGENT})
+    rsp=request(wx._base,"getuploadurl",body=request_data,token=wx._token,timeout=15)
+    try:check_status(rsp,require_ret=False)
+    except SessionPaused:
+        wx._pause_until=time.monotonic()+3600;raise
+    url=rsp.get("upload_full_url")
+    if not url:
+        param=rsp.get("upload_param")
+        if not safe_string(param,8192):raise BridgeError("media_upload_url")
+        url="https://novac2c.cdn.weixin.qq.com/c2c/upload?"+urllib.parse.urlencode({"encrypted_query_param":param,"filekey":filekey})
+    url=_upload_url(url,filekey)
+    if stop():raise BridgeError("media_stopped")
+    download_param=put(url,filekey,cipher)
+    if not safe_string(download_param,8192):raise BridgeError("media_upload_unknown")
+    if stop():raise BridgeError("media_stopped")
+    item={"type":4,"file_item":{"file_name":name,"len":str(len(raw)),"md5":checksum,"media":{"encrypt_query_param":download_param,"aes_key":base64.b64encode(key.hex().encode("ascii")).decode("ascii"),"encrypt_type":1}}}
+    message={"from_user_id":"","to_user_id":wx._owner,"client_id":"wxd-"+rid,"message_type":2,"message_state":2,"context_token":ctx,"item_list":[item]}
+    return wx._call("sendmessage",{"msg":message},20)
