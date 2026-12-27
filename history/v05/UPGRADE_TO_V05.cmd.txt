@@ -1,0 +1,19 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+set "PY=.\example-legacy-install\.venv\Scripts\python.exe"
+if not exist "%PY%" goto missing
+set "PYTHONUTF8=1"
+if /i "%~1"=="--recover" goto recover
+"%PY%" -B upgrade_v05.py
+goto done
+:recover
+"%PY%" -B upgrade_v05.py --recover
+:done
+set "RESULT=%errorlevel%"
+pause
+exit /b %RESULT%
+:missing
+echo Existing local Python environment not found. See UPGRADE_GUIDE.md.
+pause
+exit /b 2

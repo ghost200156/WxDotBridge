@@ -1,0 +1,444 @@
+<Window x:Class="WxDotBridge.Shell" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:WxDotBridge"
+    Title="微信桥 · 小牛马" Width="1152" Height="838" MinWidth="788" MinHeight="570" WindowStartupLocation="CenterScreen"
+    Background="#F4F7F8" Foreground="#192F34" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="14"
+    Icon="bridge.ico" UseLayoutRounding="True" SnapsToDevicePixels="True"
+    TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType" Language="zh-CN">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="36" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Theme.xaml"/></ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Caption" TargetType="Button">
+                <Setter Property="Width" Value="46"/><Setter Property="Height" Value="35"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}">
+                                <Path Stroke="{TemplateBinding Foreground}" StrokeThickness="1" Data="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E1E9E9"/></Trigger>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions><Condition Property="IsMouseOver" Value="True"/><Condition Property="ToolTip" Value="关闭"/></MultiTrigger.Conditions>
+                                    <Setter Property="Background" Value="#C94046"/><Setter Property="Foreground" Value="White"/>
+                                </MultiTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <Setter Property="Background" Value="Transparent"/>
+            </Style>
+            <Style x:Key="Row" TargetType="ListBoxItem">
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="RowBox" Background="White" BorderBrush="#EDF1F2" BorderThickness="0,0,0,1" Padding="14,0">
+                                <ContentPresenter/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowBox" Property="Background" Value="#F3F9F7"/></Trigger>
+                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBox" Property="Background" Value="#E3F6EF"/></Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="RowBox" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <DataTemplate x:Key="Phase">
+                <Border HorizontalAlignment="Left" VerticalAlignment="Center" Background="{Binding Tint}" CornerRadius="6" Padding="9,4">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Margin="0,0,7,0" Fill="{Binding Color}"/>
+                        <TextBlock Text="{Binding Label}" FontSize="13" Foreground="{Binding Color}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
+            <DataTemplate x:Key="JobRow">
+                <Grid Height="52">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.12*"/><ColumnDefinition Width="116"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                    <TextBlock FontFamily="Consolas" FontSize="15" FontWeight="SemiBold" Text="{Binding Number}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Time}" FontSize="13" Foreground="{StaticResource Secondary}" VerticalAlignment="Center"/>
+                    <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource Phase}" VerticalAlignment="Center"/>
+                    <Path Style="{StaticResource Symbol}" Grid.Column="3" Data="{StaticResource Next}" Width="11" Height="11" Stroke="#76928F"/>
+                </Grid>
+            </DataTemplate>
+            <Style x:Key="Stat" TargetType="Button" BasedOn="{StaticResource Quiet}">
+                <Setter Property="Padding" Value="12,8"/><Setter Property="HorizontalContentAlignment" Value="Left"/>
+                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            </Style>
+            <Style x:Key="Count" TargetType="TextBlock"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="27"/></Style>
+            <Style x:Key="Minor" TargetType="TextBlock" BasedOn="{StaticResource Sub}"><Setter Property="Margin" Value="0,4,0,0"/></Style>
+            <Style x:Key="ItemTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+            <Style x:Key="Meta" TargetType="TextBlock"><Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="{StaticResource Secondary}"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+        </ResourceDictionary>
+    </Window.Resources>
+    <Grid x:Name="Surface" Background="{StaticResource Paper}" ClipToBounds="True">
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="SideWidth" Width="214"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Border Background="White" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+            <Grid Margin="13,0">
+                <Grid.RowDefinitions><RowDefinition Height="109"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                    <Border Width="40" Height="40" CornerRadius="12">
+                        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint=".8,1"><GradientStop Color="#0EAC85" Offset="0"/><GradientStop Color="#036556" Offset="1"/></LinearGradientBrush></Border.Background>
+                        <Viewbox>
+                            <Canvas Width="64" Height="64">
+                                <Ellipse Canvas.Left="35" Canvas.Top="11" Width="12" Height="12" Fill="#FFE396"/>
+                                <Path Fill="White" Data="M9,24 Q29,19 55,28 V34 C49,32 45,36 44,43 L44,48 H39 L39,43 C38,26 18,26 16,43 L16,48 H10 L10,32 L9,31Z"/>
+                                <Path Fill="#94FFE2" Data="M23,45 Q30,38 55,40 V45 Q37,43 23,51Z"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel x:Name="Brand" Margin="12,0,0,0">
+                        <TextBlock FontSize="20" FontWeight="Bold" Text="微信桥"/>
+                        <TextBlock FontSize="12" Foreground="{StaticResource Secondary}" Text="WxDotBridge"/>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Row="1">
+                    <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" GroupName="Page" Content="桥接总览" Tag="{StaticResource Home}" ToolTip="桥接总览   Ctrl+1" Click="Navigate"/>
+                    <Grid>
+                        <RadioButton x:Name="NavTasks" Style="{StaticResource Nav}" GroupName="Page" Content="消息任务" Tag="{StaticResource Tasks}" ToolTip="消息任务   Ctrl+2" Click="Navigate"/>
+                        <Border x:Name="TaskBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="9" Padding="7,1" Margin="0,0,12,0" Background="#EAF1F2" Visibility="Collapsed"><TextBlock x:Name="BadgeCount" Foreground="{StaticResource Secondary}" FontWeight="SemiBold" FontSize="12"/></Border>
+                    </Grid>
+                    <RadioButton x:Name="NavConnect" Style="{StaticResource Nav}" GroupName="Page" Content="连接设置" Tag="{StaticResource Link}" ToolTip="连接设置   Ctrl+3" Click="Navigate"/>
+                    <RadioButton x:Name="NavHealth" Style="{StaticResource Nav}" GroupName="Page" Content="运行诊断" Tag="{StaticResource Pulse}" ToolTip="运行诊断   Ctrl+4" Click="Navigate"/>
+                </StackPanel>
+                <StackPanel Grid.Row="2" Margin="0,0,0,20">
+                    <Button x:Name="HelpButton" Tag="{StaticResource Help}" Content="使用帮助" ToolTip="使用帮助   F1" Style="{StaticResource Quiet}" Padding="16,10" HorizontalContentAlignment="Left" Foreground="{StaticResource Secondary}" Click="HelpClick"/>
+                    <Border Style="{StaticResource Rule}" Margin="6,16,6,18"/>
+                    <StackPanel Orientation="Horizontal" Margin="14,0,0,0">
+                        <Path Style="{StaticResource Symbol}" Data="{StaticResource Shield}" Width="20" Height="20"/>
+                        <StackPanel x:Name="LocalNote" Margin="12,0,0,0">
+                            <TextBlock FontSize="13" FontWeight="SemiBold" Text="本机运行" x:Name="LocalText"/>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Secondary}" Margin="0,3,0,0" Text="小牛马  ·  v0.8"/>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </Border>
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="36"/><RowDefinition Height="69"/><RowDefinition/></Grid.RowDefinitions>
+            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button Style="{StaticResource Caption}" ToolTip="最小化到托盘" AutomationProperties.Name="最小化" Click="MinimizeClick"><Button.Tag><Geometry>M0,5H10</Geometry></Button.Tag></Button>
+                <Button Style="{StaticResource Caption}" x:Name="Zoom" ToolTip="最大化" AutomationProperties.Name="最大化" Click="ZoomClick"><Button.Tag><Geometry>M0,0H10V10H0Z</Geometry></Button.Tag></Button>
+                <Button Style="{StaticResource Caption}" ToolTip="关闭" AutomationProperties.Name="关闭" Click="CloseClick"><Button.Tag><Geometry>M0,0L10,10 M10,0L0,10</Geometry></Button.Tag></Button>
+            </StackPanel>
+            <Grid x:Name="Header" Grid.Row="1" Margin="34,0,34,12" MaxWidth="1212">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="Heading" Text="桥接总览" FontSize="26" FontWeight="Bold" VerticalAlignment="Center"/>
+                    <Border x:Name="SampleTag" Background="#FFF0CE" CornerRadius="6" Padding="9,4" Margin="14,0,0,0" Visibility="Collapsed" VerticalAlignment="Center">
+                        <TextBlock Text="离线示例" FontSize="12" Foreground="#91530E"/>
+                    </Border>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock Style="{StaticResource Meta}" x:Name="Updated" Margin="0,0,9,0" Text="正在读取本机状态"/>
+                    <Button x:Name="Reload" Tag="{StaticResource Refresh}" Style="{StaticResource Quiet}" ToolTip="刷新本机状态   F5" AutomationProperties.Name="刷新本机状态" Click="ReloadClick"/>
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="Pages" Grid.Row="2" Margin="34,0,34,26" MaxWidth="1212" IsEnabled="False">
+                <ScrollViewer x:Name="Overview" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid x:Name="Hero" Height="190" SizeChanged="HeroResized">
+                                    <local:Scenery x:Name="Landscape"/>
+                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" Margin="28,0,0,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Grid Width="18" Height="18" Margin="0,3,10,0">
+                                                <Ellipse x:Name="Halo" Opacity=".17" Fill="{StaticResource Accent}"/>
+                                                <Ellipse x:Name="Dot" Width="10" Height="10" Fill="{StaticResource Accent}"/>
+                                            </Grid>
+                                            <TextBlock x:Name="Status" Text="正在准备" FontSize="28" FontWeight="Bold" Foreground="#103E36"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="Hint" Text="正在读取本机连接状态…" Foreground="#3C635C" FontSize="14" LineHeight="22" Margin="0,7,0,18" TextWrapping="Wrap" MaxWidth="376" HorizontalAlignment="Left"/>
+                                        <Button x:Name="MainAction" HorizontalAlignment="Left" Style="{StaticResource Primary}" IsEnabled="False" Padding="19,10" MinWidth="130" MinHeight="42" Click="PrimaryClick" Content="请稍候"/>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="24,20">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width=".45*"/><ColumnDefinition/><ColumnDefinition Width=".45*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Border Style="{StaticResource Tile}" Background="#E1F8EC">
+                                            <Grid Width="28" Height="28">
+                                                <Path Fill="#0BB569" Data="M1,12C1,1 21,0 21,11C16,10 11,14 11,19Q9,19 8,18L4,20L4.6,16.8Q1,15 1,12Z"/>
+                                                <Path Fill="#0BB569" Data="M12,18C12,10 28,9 28,18Q28,21 25,23L25.6,25.6L22,24C17,25 12,22 12,18Z"/>
+                                                <Path Fill="White" Data="M6,10A1.4,1.4 0 1 0 8.8,10A1.4,1.4 0 1 0 6,10 M13,10A1.4,1.4 0 1 0 15.8,10A1.4,1.4 0 1 0 13,10 M16.5,17.3A1,1 0 1 0 18.5,17.3A1,1 0 1 0 16.5,17.3 M22,17.3A1,1 0 1 0 24,17.3A1,1 0 1 0 22,17.3"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel><TextBlock Text="本人微信" Style="{StaticResource ItemTitle}"/><TextBlock x:Name="WxStatus" Style="{StaticResource Minor}"/></StackPanel>
+                                    </StackPanel>
+                                    <Path Grid.Column="1" Stroke="#ABC3BF" StrokeThickness="1.5" VerticalAlignment="Center" Stretch="Fill" Margin="5,0" Height="9" Data="M0,4H55 M50,0L55,4L50,8 M5,0L0,4L5,8"/>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Border Style="{StaticResource Tile}" Background="#FFF1E9">
+                                            <Grid Width="24" Height="24">
+                                                <Path Fill="#4786EB" Data="M1,7L5,8V20H2Q1,20 1,19Z"/>
+                                                <Path Fill="#30A267" Data="M23,7L19,8V20H22Q23,20 23,19Z"/>
+                                                <Path Fill="#E25243" Data="M1,6Q2,3 5,5L12,10L19,5Q22,3 23,6V9L12,16L1,9Z"/>
+                                                <Path Fill="#FAB636" Data="M19,5Q22,3 23,6V9L19,11.5Z"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel><TextBlock Text="Gmail" FontSize="16" FontWeight="SemiBold"/><TextBlock x:Name="GmailStatus" Style="{StaticResource Minor}"/></StackPanel>
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Stroke="#ABC3BF" StrokeThickness="1.5" VerticalAlignment="Center" Stretch="Fill" Margin="5,0" Height="9" Data="M0,4H55 M50,0L55,4L50,8 M5,0L0,4L5,8"/>
+                                    <StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Center">
+                                        <Border Style="{StaticResource Tile}" Background="#F0EDFF">
+                                            <Path Fill="#7B63CD" Width="26" Height="26" Data="M12,1C14,9 15,11 23,13C15,15 14,16 12,25C10,16 9,15 1,13C9,11 10,9 12,1Z M21,0Q22,4 26,5Q22,6 21,10Q20,6 16,5Q20,4 21,0Z"/>
+                                        </Border>
+                                        <StackPanel><TextBlock Text="小牛马" Style="{StaticResource ItemTitle}"/><TextBlock x:Name="DotStatus" Style="{StaticResource Minor}"/></StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <DockPanel Margin="1,19,0,10">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="查看全部  →" Click="AllJobsClick"/>
+                            <TextBlock Text="任务概况" Style="{StaticResource Heading}"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}" Padding="12,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="25"/><ColumnDefinition/><ColumnDefinition Width="25"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Button Style="{StaticResource Stat}" Click="PendingClick" AutomationProperties.Name="查看处理中任务">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Tile}" Background="#EBF2FE"><Path Style="{StaticResource Symbol}" Stroke="#4279CC" Data="{StaticResource Clock}" Width="21" Height="21"/></Border>
+                                        <StackPanel><TextBlock Text="处理中" Style="{StaticResource Meta}"/><TextBlock x:Name="PendingCount" Style="{StaticResource Count}" Text="—"/></StackPanel>
+                                    </StackPanel>
+                                </Button>
+                                <Border Grid.Column="1" Width="1" Background="{StaticResource Line}" Height="42"/>
+                                <Button Grid.Column="2" Style="{StaticResource Stat}" Click="DoneClick" AutomationProperties.Name="查看服务已确认任务">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Tile}"><Path Style="{StaticResource Symbol}" Data="{StaticResource Done}" Width="21" Height="21"/></Border>
+                                        <StackPanel><TextBlock Text="服务已确认" Style="{StaticResource Meta}"/><TextBlock x:Name="DoneCount" Style="{StaticResource Count}" Text="—"/></StackPanel>
+                                    </StackPanel>
+                                </Button>
+                                <Border Grid.Column="3" Width="1" Background="{StaticResource Line}" Height="42"/>
+                                <Button Grid.Column="4" Style="{StaticResource Stat}" Click="ReviewClick" AutomationProperties.Name="查看需核对任务">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource Tile}" Background="#FFF2DD"><Path Style="{StaticResource Symbol}" Stroke="#C48123" Data="{StaticResource Warn}" Width="21" Height="21"/></Border>
+                                        <StackPanel><TextBlock Text="需核对" Style="{StaticResource Meta}"/><TextBlock x:Name="ReviewCount" Style="{StaticResource Count}" Text="—"/></StackPanel>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <DockPanel Margin="1,24,0,15">
+                            <TextBlock DockPanel.Dock="Right" Text="仅显示任务状态，不展示聊天内容" Style="{StaticResource Meta}"/>
+                            <TextBlock Text="最近任务" Style="{StaticResource Heading}"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}" MinHeight="165" Padding="10,4">
+                            <Grid>
+                                <ListBox x:Name="Recent" BorderThickness="0" ItemContainerStyle="{StaticResource Row}" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="RecentSelected">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Height="52">
+                                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width=".84*"/><ColumnDefinition Width="16"/></Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Number}" FontFamily="Consolas" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Time}" Style="{StaticResource Meta}"/>
+                                                <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource Phase}" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="3" Style="{StaticResource Meta}" Text="{Binding Total,StringFormat=耗时  {0}}"/>
+                                                <Path Grid.Column="4" Style="{StaticResource Symbol}" Data="{StaticResource Next}" Width="12" Height="12" Stroke="#76928F"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel x:Name="Empty" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <Canvas Width="82" Height="74" Margin="0,0,18,0">
+                                        <Ellipse Fill="#EDF8F3" Width="70" Height="70" Canvas.Left="4" Canvas.Top="2"/>
+                                        <Path Fill="#B1E1CE" Data="M12,41L24,26H53L66,41V58H12Z"/>
+                                        <Path Fill="#FFFFFF" Stroke="#79BCAA" StrokeThickness="1.5" Data="M23,13H49L55,20V49H23Z"/>
+                                        <Path Stroke="#79BCAA" StrokeThickness="2" Data="M30,25H48M30,32H44"/>
+                                        <Path Fill="#50B699" Data="M11,40H29Q39,53 49,40H67V53Q67,60 60,60H18Q11,60 11,53Z"/>
+                                        <Path Fill="#F8BB56" Data="M66,9L68,16L75,18L68,20L66,27L64,20L57,18L64,16Z"/>
+                                    </Canvas>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Style="{StaticResource ItemTitle}" x:Name="EmptyTitle" Text="还没有消息任务"/>
+                                        <TextBlock Style="{StaticResource Minor}" x:Name="EmptyHint" Text="连接并开始监听后，这里会显示最近的转发进度。"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+                <Grid x:Name="QueuePage" Visibility="Collapsed">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,16">
+                        <TextBlock x:Name="RowLimit" DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="各分类显示最近 100 条"/>
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="All" Style="{StaticResource Tab}" Tag="all" Content="全部" Click="FilterClick"/>
+                            <RadioButton x:Name="Pending" Style="{StaticResource Tab}" Tag="pending" Content="处理中" Click="FilterClick"/>
+                            <RadioButton x:Name="Confirmed" Style="{StaticResource Tab}" Tag="confirmed" Content="服务已确认" Click="FilterClick"/>
+                            <RadioButton x:Name="Review" Style="{StaticResource Tab}" Tag="review" Content="需核对" Click="FilterClick"/>
+                            <RadioButton x:Name="ClosedTab" Style="{StaticResource Tab}" Tag="closed" Content="已关闭" Click="FilterClick"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <Grid Grid.Row="1">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition x:Name="DetailWidth" Width="310"/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Card}" Padding="0,2,0,9">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="45"/><RowDefinition/></Grid.RowDefinitions>
+                                <Grid Margin="14,0,24,0">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.12*"/><ColumnDefinition Width="132"/></Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Meta}" Text="任务编号"/>
+                                    <TextBlock Style="{StaticResource Meta}" Grid.Column="1" Text="创建时间"/>
+                                    <TextBlock Style="{StaticResource Meta}" Grid.Column="2" Text="处理状态"/>
+                                </Grid>
+                                <Border Style="{StaticResource Rule}" VerticalAlignment="Bottom"/>
+                                <ListBox x:Name="Jobs" Grid.Row="1" BorderThickness="0" ItemContainerStyle="{StaticResource Row}" ItemTemplate="{StaticResource JobRow}" SelectionChanged="JobChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"/>
+                                <TextBlock x:Name="NoJobs" Grid.Row="1" Style="{StaticResource Sub}" Text="这个分类还没有任务" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource Card}" Padding="19,18">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Heading}" Text="任务详情"/>
+                                    <TextBlock Style="{StaticResource Sub}" x:Name="SelectHint" Margin="0,12,0,0" Text="选择一条任务，查看阶段耗时和分段回执。"/>
+                                    <StackPanel x:Name="Details" Visibility="Collapsed">
+                                        <DockPanel Margin="0,20,0,0">
+                                            <ContentControl DockPanel.Dock="Right" x:Name="JobPhase" ContentTemplate="{StaticResource Phase}" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="JobNumber" FontFamily="Consolas" FontSize="19" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="JobTime" Style="{StaticResource Minor}"/>
+                                        <Border Style="{StaticResource Rule}" Margin="0,17"/>
+                                        <TextBlock x:Name="JobInfo" TextWrapping="Wrap" LineHeight="23"/>
+                                        <StackPanel Margin="0,19,0,0">
+                                            <TextBlock Style="{StaticResource ItemTitle}" Text="阶段耗时"/>
+                                            <DockPanel Margin="0,13,0,0"><TextBlock DockPanel.Dock="Right" x:Name="SendMs"/><TextBlock Style="{StaticResource Meta}" Text="提交邮件"/></DockPanel>
+                                            <DockPanel Margin="0,11,0,0"><TextBlock DockPanel.Dock="Right" x:Name="ReplyMs"/><TextBlock Style="{StaticResource Meta}" Text="等待回信"/></DockPanel>
+                                            <DockPanel Margin="0,11,0,0"><TextBlock DockPanel.Dock="Right" x:Name="WxMs"/><TextBlock Style="{StaticResource Meta}" Text="回传微信"/></DockPanel>
+                                            <DockPanel Margin="0,11,0,0"><TextBlock DockPanel.Dock="Right" x:Name="OverallMs" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Meta}" Text="总耗时"/></DockPanel>
+                                            <DockPanel Margin="0,11,0,0"><TextBlock DockPanel.Dock="Right" x:Name="Retries"/><TextBlock Style="{StaticResource Meta}" Text="重试次数"/></DockPanel>
+                                        </StackPanel>
+                                        <Border Style="{StaticResource Rule}" Margin="0,18"/>
+                                        <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="Ack" FontWeight="SemiBold"/><TextBlock Text="分段回执" Style="{StaticResource ItemTitle}"/></DockPanel>
+                                        <UniformGrid x:Name="Segments" Rows="1" Height="6" Margin="0,13,0,5"/>
+                                        <TextBlock x:Name="FragmentNote" Style="{StaticResource Minor}"/>
+                                        <Button x:Name="CancelJob" Margin="0,20,0,0" Foreground="{StaticResource Danger}" Content="取消排队任务" Click="CancelJobClick"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </Grid>
+                <ScrollViewer x:Name="Connections" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}" Background="#E7F6F0" BorderBrush="#CDEBE0" Padding="19,16" Margin="0,0,0,24">
+                            <DockPanel>
+                                <Path Style="{StaticResource Symbol}" Data="{StaticResource Shield}" Width="23" Height="23" Margin="0,0,14,0"/>
+                                <StackPanel>
+                                    <TextBlock x:Name="SetupTitle" Text="首次连接" Style="{StaticResource ItemTitle}" Foreground="#145744"/>
+                                    <TextBlock x:Name="SetupNote" Style="{StaticResource Minor}" Foreground="#366456"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Heading}" Text="账号与授权" Margin="0,0,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="20,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,19">
+                                    <Border Style="{StaticResource Tile}" Background="#EAF1FE"><Path Style="{StaticResource Symbol}" Data="{StaticResource Mail}" Stroke="#406DAD"/></Border>
+                                    <Button DockPanel.Dock="Right" x:Name="Setup" Content="设置邮箱" Click="CommandClick" CommandParameter="setup" Style="{StaticResource Primary}"/>
+                                    <StackPanel Margin="0,0,10,0"><TextBlock Style="{StaticResource ItemTitle}" Text="转发地址"/><TextBlock x:Name="Address" Style="{StaticResource Minor}"/></StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource Rule}"/>
+                                <DockPanel Margin="0,19">
+                                    <Border Style="{StaticResource Tile}" Background="#FFF2DE"><Path Style="{StaticResource Symbol}" Data="{StaticResource Key}" Stroke="#AF6819"/></Border>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button x:Name="OAuth" Style="{StaticResource Quiet}" Content="OAuth" Click="CommandClick" CommandParameter="oauth" Margin="0,0,8,0"/>
+                                        <Button x:Name="Authorize" Content="授权 Gmail" Click="CommandClick" CommandParameter="gmail"/>
+                                        <Button x:Name="ForgetGmail" Content="清除授权" Click="CommandClick" CommandParameter="forget_gmail" Margin="7,0,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,10,0">
+                                        <TextBlock Style="{StaticResource ItemTitle}" Text="Gmail 邮件中继"/>
+                                        <TextBlock x:Name="MailConnection" Style="{StaticResource Minor}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource Rule}"/>
+                                <DockPanel Margin="0,19">
+                                    <Border Style="{StaticResource Tile}"><Path Style="{StaticResource Symbol}" Data="{StaticResource Chat}"/></Border>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button x:Name="Pair" Content="扫码绑定" Click="CommandClick" CommandParameter="pair" Tag="{StaticResource Qr}"/>
+                                        <Button x:Name="ForgetWx" Content="清除绑定" Click="CommandClick" CommandParameter="forget_wechat" Margin="7,0,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,10,0"><TextBlock Style="{StaticResource ItemTitle}" Text="本人微信"/><TextBlock x:Name="WxConnection" Style="{StaticResource Minor}"/></StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Heading}" Text="转发与监听" Margin="0,24,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="20,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,18">
+                                    <Border Style="{StaticResource Tile}" Background="#F0EDFF"><Path Style="{StaticResource Symbol}" Stroke="#7759C0" Data="{StaticResource Link}"/></Border>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button x:Name="Natural" Content="升级自然私聊" Click="CommandClick" CommandParameter="natural_mode" Margin="0,0,8,0"/>
+                                        <Button x:Name="Enable" Content="启用转发" Click="CommandClick" CommandParameter="enable"/>
+                                        <Button x:Name="Disable" Content="停用转发" Click="CommandClick" CommandParameter="disable" Foreground="{StaticResource Danger}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,10,0"><TextBlock Style="{StaticResource ItemTitle}" Text="转发范围"/><TextBlock x:Name="Consent" Style="{StaticResource Minor}"/></StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource Rule}"/>
+                                <DockPanel Margin="0,18">
+                                    <Border Style="{StaticResource Tile}"><Path Style="{StaticResource Symbol}" Data="{StaticResource Pulse}"/></Border>
+                                    <Button DockPanel.Dock="Right" x:Name="Listen" Content="开始监听" Click="PrimaryClick" Style="{StaticResource Primary}"/>
+                                    <StackPanel Margin="0,0,10,0"><TextBlock Style="{StaticResource ItemTitle}" Text="监听状态"/><TextBlock x:Name="ListenState" Style="{StaticResource Minor}"/></StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
+                            <Button Tag="{StaticResource ArrowOut}" Style="{StaticResource Quiet}" Content="获取 Google 应用密码" Click="GoogleClick"/>
+                            <Button Tag="{StaticResource Help}" Style="{StaticResource Quiet}" Content="连接与安全说明" Click="HelpClick" Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="Health" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" x:Name="Copy" Content="复制脱敏诊断" Tag="{StaticResource Copy}" Click="CopyClick"/>
+                            <TextBlock Style="{StaticResource Heading}" Text="本次监听"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}" Padding="22,19">
+                            <StackPanel>
+                                <UniformGrid Columns="3">
+                                    <StackPanel><TextBlock Style="{StaticResource Meta}" Text="微信长轮询"/><TextBlock x:Name="WxLive" Style="{StaticResource Heading}" Margin="0,6,0,0"/></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Meta}" Text="Gmail 发信  ·  SMTP"/><TextBlock x:Name="SmtpLive" Style="{StaticResource Heading}" Margin="0,6,0,0"/></StackPanel>
+                                    <StackPanel><TextBlock Style="{StaticResource Meta}" Text="Gmail 收信  ·  IMAP"/><TextBlock x:Name="ImapLive" Style="{StaticResource Heading}" Margin="0,6,0,0"/></StackPanel>
+                                </UniformGrid>
+                                <Border Style="{StaticResource Rule}" Margin="0,17,0,10"/>
+                                <TextBlock x:Name="RuntimeStats" Style="{StaticResource Minor}"/>
+                                <TextBlock x:Name="Timings" Style="{StaticResource Minor}"/>
+                                <TextBlock x:Name="WxReceipt" Style="{StaticResource Minor}"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Heading}" Text="网络自检" Margin="0,23,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="22,19">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="Diagnose" DockPanel.Dock="Right" Content="开始自检" Tag="{StaticResource Pulse}" Style="{StaticResource Primary}" Click="DiagnoseClick"/>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock x:Name="Route" Style="{StaticResource ItemTitle}"/>
+                                        <TextBlock x:Name="TestHint" Style="{StaticResource Minor}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Style="{StaticResource Rule}" Margin="0,16,0,12"/>
+                                <TextBlock x:Name="TestResult" TextWrapping="Wrap" Foreground="#365C58" LineHeight="24"/>
+                            </StackPanel>
+                        </Border>
+                        <DockPanel Margin="0,23,0,12">
+                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="仅本次打开期间保留"/>
+                            <TextBlock Style="{StaticResource Heading}" Text="操作记录"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Card}" Padding="20,12">
+                            <ItemsControl x:Name="Events">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,5" LineHeight="21"/></DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+            <Border Grid.Row="2" x:Name="Notice" Background="#153F39" CornerRadius="10" Padding="16,10" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="34,0,34,30" Visibility="Collapsed">
+                <DockPanel>
+                    <Button Tag="{StaticResource Close}" Padding="6,1" Margin="10,0,0,0" Foreground="White" Style="{StaticResource Quiet}" MinHeight="20" DockPanel.Dock="Right" Click="Dismiss" AutomationProperties.Name="关闭提示"/>
+                    <TextBlock x:Name="Message" Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="480"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

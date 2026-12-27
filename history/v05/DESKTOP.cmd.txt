@@ -1,0 +1,35 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+if exist "WXD_UPGRADE_IN_PROGRESS.json" goto updateincomplete
+if /i "%~1"=="--smoke-test" goto smoke
+if not exist ".venv\Scripts\pythonw.exe" goto missing
+".venv\Scripts\python.exe" -B -c "import tkinter, win32crypt, win32gui, qrcode, desktop, desktop_backend" 2>nul
+if errorlevel 1 goto missing
+if /i "%~1"=="--start-listener" goto startlistener
+start "" "%~dp0.venv\Scripts\pythonw.exe" -B "%~dp0desktop.py"
+exit /b %errorlevel%
+:startlistener
+if /i "%~2"=="--enable-natural-chat" goto naturalchat
+start "" "%~dp0.venv\Scripts\pythonw.exe" -B "%~dp0desktop.py" --start-listener
+exit /b %errorlevel%
+:naturalchat
+start "" "%~dp0.venv\Scripts\pythonw.exe" -B "%~dp0desktop.py" --start-listener --enable-natural-chat
+exit /b %errorlevel%
+:smoke
+if exist ".venv\Scripts\python.exe" goto localsmoke
+if not defined WXD_OFFLINE_TEST_PYTHON goto missing
+"%WXD_OFFLINE_TEST_PYTHON%" -B desktop.py --smoke-test
+exit /b %errorlevel%
+:localsmoke
+".venv\Scripts\python.exe" -B desktop.py --smoke-test
+exit /b %errorlevel%
+:missing
+echo The desktop environment is unavailable. Please read DESKTOP_GUIDE.md.
+pause
+exit /b 1
+exit /b
+:updateincomplete
+echo Source upgrade is incomplete. Do not start the bridge. See UPGRADE_GUIDE.md.
+pause
+exit /b 2
