@@ -10,6 +10,9 @@ import hashlib
 import json
 from pathlib import Path
 import queue
+import re
+import time
+from task_metrics import ProcessSampler,stage_stats,process_working_set,performance_summary
 import threading
 
 import desktop_backend as backend
@@ -83,6 +86,8 @@ class Session:
         self.guard=threading.RLock()
         self.local_receipts=0
         self.last_route=None
+        self.samples=ProcessSampler()
+        self.retry_requests=queue.Queue(maxsize=1)
         self.updates=Manager(self.base.parent,self.notify)
 
     def notify(self):
@@ -112,6 +117,9 @@ class Session:
                 old=self.runtime.get("received",0)
                 self.runtime=ui.sanitize_runtime(value)
                 self.local_receipts+=max(0,self.runtime.get("received",0)-old)
+            elif kind=="retry":
+                message={"retry_wake_requested":"已唤醒发信队列，仍按顺序处理；这不代表邮件已发出。","retry_not_safe":"任务不再符合条件，未重试。","retry_not_needed":"队列已在正常处理，无需再次提交。"}.get(value)
+                if message:self.events.put(message)
             elif kind=="notice":self.events.put("主动通知未通过校验或回传结果不明；未自动重发。")
             elif kind=="media":self.events.put("有一条附件未成功处理，未自动重发；可在确认原因后重新发送。")
             elif kind=="diagnostic":self.diagnostic=ui.sanitize_diagnostic(value)
@@ -124,6 +132,13 @@ class Session:
     def command(self,action,rid="",*,natural=False):
         if action in ("toggle_updates","check_update","request_update") and not rid:
             self.updates.begin(action);return
+        if action=="retry_queued":
+            if not isinstance(rid,str) or not re.fullmatch("[a-f0-9]{32}",rid):return
+            with self.guard:
+                if self.active!="run" or not self.running or self.cancel.is_set():return
+                try:self.retry_requests.put_nowait(rid)
+                except queue.Full:self.events.put("已有排队检查待处理，请稍候。")
+            self.notify();return
         if action=="stop":
             with self.guard:
                 if self.active:self.cancel.set()
@@ -133,7 +148,7 @@ class Session:
             if self.active:return
             self.cancel=threading.Event()
             self.active=action
-            if action=="run":self.runtime={}
+            if action=="run":self.runtime={};self.retry_requests=queue.Queue(maxsize=1)
             if action=="diagnose":self.diagnostic={}
             self.worker=threading.Thread(target=self._work,args=(action,rid,natural),name="bridge-action",daemon=False)
             self.worker.start()
@@ -154,7 +169,8 @@ class Session:
                     password=self.ask("gmail",{"text":ui.mask(s.get("owner"))})
                     if not password:raise BridgeError("cancelled")
                 backend.action(action,emit=self.emit,ask=self.ask,cancel=self.cancel,
-                               base=self.base,password=password,rid=rid or None)
+                               base=self.base,password=password,rid=rid or None,
+                               **({"retry_requests":self.retry_requests,"continuous_recovery":True} if action=="run" else {}))
         except Exception as exc:
             code=ui.safe_code(exc)
             message=ERRORS.get(code,ui.error_text(code))
@@ -169,6 +185,11 @@ class Session:
         self.notify()
 
     def read(self,category):
+        page,sep,chosen=category.partition("|")
+        if sep:
+            if page not in {"home","jobs","connections","diagnostics","settings","hidden"}:raise ValueError("unknown page")
+            category=chosen
+        else:page="legacy"
         if category not in CATEGORIES:raise ValueError("unknown category")
         self.updates.begin("check_update",auto=True)
         # Only short state transitions are synchronized. SQLite reads stay on the WPF pool thread.
@@ -195,12 +216,21 @@ class Session:
                 messages.append("检测到系统代理线路变化。下一次 Gmail 新连接会重新选路，无需重发消息。")
             self.last_route=token
         rows=[]
-        if not fresh and not s.get("error"):
-            try:rows=ui.recent_rows(backend.recent_tasks(self.base,category))
+        if page in ("home","jobs","diagnostics","legacy") and not fresh and not s.get("error"):
+            try:rows=ui.recent_rows(backend.recent_tasks(self.base,category,limit=3) if page=="home" else backend.recent_tasks(self.base,category))
             except Exception:s["error"]="state_unavailable"
-        from task_metrics import duration_stats
-        timings=duration_stats(rows if category=="all" else [])
+        stats=stage_stats(rows if page in ("diagnostics","legacy") and category=="all" else [])
+        timings=stats["total_ms"]
         safe_counts={p:n for p,n in s["counts"].items() if p in backend.PHASES and ui.safe_int(n) is not None}
+        from task_metrics import GROUPS
+        report=""
+        show_report=page in ("diagnostics","legacy")
+        with self.guard:
+            idle=not s.get("error") and not s["busy_external"] and active in ("","run") and not any(safe_counts.get(p,0) for p in GROUPS["pending"])
+            # While running our own listener the held lock is expected.
+            if running and not stopping and not s.get("error") and not any(safe_counts.get(p,0) for p in GROUPS["pending"]):idle=True
+            self.samples.observe(time.monotonic(),time.process_time(),idle)
+            if show_report:report=performance_summary(stats,self.samples,process_working_set(),runtime)
         wx=s.get("last_wx_response")
         return json.dumps(dict(active=active,running=running,stopping=stopping,fresh=fresh,
             error=bool(s.get("error") and not fresh),busy=bool(not active and s["busy_external"]),
@@ -209,8 +239,8 @@ class Session:
             route=s.get("gmail_route","unknown"),cooldown=ui.safe_int(s.get("cooldown")) or 0,
             observed_n=timings["n"],observed_p50=timings["p50"],observed_p95=timings["p95"],
             media_enabled=bool(s.get("media")),notices_enabled=bool(s.get("notices")),
-            **self.updates.view(),counts=safe_counts,rows=rows,runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
-            copyText=ui.diagnostic_clipboard(s,runtime,diag),messages=messages,
+            **self.updates.view(),counts=safe_counts,rows=([] if page=="diagnostics" else rows),runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
+            performance_summary=report,copyText=(ui.diagnostic_clipboard(s,runtime,diag)+"\n"+report if show_report else ""),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)
 
 def load_ui():

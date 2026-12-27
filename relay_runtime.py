@@ -1,18 +1,31 @@
 """Relay scheduler: one SQLite owner and one read-only polling thread."""
 from __future__ import annotations
-import queue, threading, time, math, contextlib
+import queue, threading, time, math, contextlib, re
 import core
 from bridge import millis
 from weixin import NetworkError, SessionPaused
 
+def retry_eligible(store,rid,now):
+    """A queued text has not attempted SMTP DATA, including proven pre-send rollbacks.
+
+    Source scope and expiry are still enforced by the existing processor.
+    """
+    if not isinstance(rid,str) or not re.fullmatch(r"[a-f0-9]{32}",rid):return False
+    return store.c.execute(
+        "SELECT 1 FROM jobs WHERE rid=? AND phase='queued' AND body IS NOT NULL "
+        "AND ctx IS NOT NULL AND created>? AND created<=?",
+        (rid,now-core.WINDOW*1000,now)).fetchone() is not None
+
 def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind,payload:None,
-              *, cycle_seconds=2., poll_gap=1., backoff_base=1., backoff_cap=30., max_retries=6, on_pause=None):
+              *, cycle_seconds=2., poll_gap=1., backoff_base=1., backoff_cap=30., max_retries=6, on_pause=None,
+              retry_requests=None, continuous_recovery=False, route_probe=None,
+              route_interval=5., resume_gap=90., wall_gap=10.):
     """Only caller thread may access store, mailbox or send-side WX.
     Poll batches are acknowledged only after Store.ingest returns successfully.
     Cancellation waits for outstanding poll timeout; no detached threads.
     """
     state=dict(wechat="connecting",gmail="connecting",smtp="connecting",imap="connecting",retries=0,received=0,cycles=0,
-               last_poll_ms=0,last_cycle_ms=0)
+               last_poll_ms=0,last_cycle_ms=0,reconnects=0,route_changes=0,wake_recoveries=0)
     retry_deadlines={"wechat":None,"gmail":None,"smtp":None,"imap":None}
     previous_payload=None
     lock=threading.Lock()
@@ -59,7 +72,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
         return False
     def backoff(channel,attempt):
         increment("retries")
-        delay=min(backoff_cap,backoff_base*(2**(attempt-1)))
+        delay=min(backoff_cap,backoff_base*(2**min(30,attempt-1)))
         with lock:
             state[channel]="backoff"
             retry_deadlines[channel]=time.monotonic()+delay
@@ -76,9 +89,10 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                 except SessionPaused:raise
                 except NetworkError:
                     attempt+=1
-                    if attempt>max_retries:raise
+                    if attempt>max_retries and not continuous_recovery:raise
                     if not wait(backoff("wechat",attempt)):break
                     continue
+                if attempt:increment("reconnects")
                 attempt=0
                 if stopping():break
                 channel_status("wechat","online")
@@ -109,6 +123,12 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
     due={"smtp":time.monotonic(),"imap":time.monotonic()}
     deadline=time.monotonic()
     next_notice=0.0
+    route=None
+    route_blocked=False
+    route_checked=0.
+    last_loop=time.monotonic()
+    last_wall=time.time()
+    manual_after=0.
     main_error=None
     pause_recorded=False
     def persist_observed_pause():
@@ -141,6 +161,58 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                 metric()
             if stopping():break
             now=time.monotonic()
+            wall=time.time()
+            # Long idle / suspend gap or wall-clock jump: discard stale cached
+            # read-only connection only after all outstanding writes returned.
+            # Reject stale window eligibility before the next send via core.sweep.
+            resumed=continuous_recovery and (now-last_loop>resume_gap or abs((wall-last_wall)-(now-last_loop))>wall_gap)
+            last_loop,last_wall=now,wall
+            route_changed=False
+            if route_probe is not None and (resumed or now>=route_checked):
+                observed=route_probe()
+                route_checked=now+route_interval
+                route_changed=route is not None and route!=observed
+                route=observed
+                route_blocked=observed[0]=="unsupported"
+                if route_changed:increment("route_changes")
+            if resumed:increment("wake_recoveries")
+            if resumed or route_changed:
+                close_mail();mail=None
+                startup_attempt=0
+                attempts=dict.fromkeys(attempts,0)
+                due=dict.fromkeys(due,now);deadline=now
+                for channel in ("gmail","smtp","imap"):channel_status(channel,"connecting")
+            # Manual retry is only a bounded scheduler wake, checked by the
+            # sole SQLite owner. Never restore any payload or modify any phase.
+            if retry_requests is not None:
+                try:rid=retry_requests.get_nowait()
+                except queue.Empty:pass
+                else:
+                    if not retry_eligible(store,rid,millis()):
+                        emit("retry","retry_not_safe")
+                    elif route_blocked or now<manual_after or (
+                            startup_attempt==0 and attempts["smtp"]==0):
+                        emit("retry","retry_not_needed")
+                    else:
+                        # Keep normal queue ordering. One manual wake per five
+                        # seconds; following safe failures keep normal backoff.
+                        manual_after=now+5.
+                        due["smtp"]=min(due["smtp"],now)
+                        deadline=now
+                        emit("retry","retry_wake_requested")
+            if route_blocked:
+                if mail is not None:
+                    close_mail();mail=None
+                update(gmail="backoff",smtp="backoff",imap="backoff")
+                # Verified replies already matched can still return via WX.
+                # No new Gmail traffic is attempted on an unsupported route.
+                if now>=deadline:
+                    core.process(store,None,send_wx,stop=stopping,send_mail=False,read_mail=False,wx_budget=8)
+                    deadline=time.monotonic()+cycle_seconds
+                metric()
+                wake.wait(min(.1,max(0,deadline-time.monotonic())))
+                wake.clear()
+                continue
             if now>=deadline:
                 started=now
                 if mail is None:
@@ -149,9 +221,10 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                     try:mail=mail_factory()
                     except core.RetryableNetworkError:
                         startup_attempt+=1
-                        if startup_attempt>max_retries:raise
+                        if startup_attempt>max_retries and not continuous_recovery:raise
                         deadline=time.monotonic()+backoff("gmail",startup_attempt)
                     else:
+                        if startup_attempt:increment("reconnects")
                         startup_attempt=0
                         channel_status("gmail","online")
                         due=dict.fromkeys(due,time.monotonic())
@@ -175,9 +248,10 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                         except exc:
                             if channel=="imap":close_mail()
                             attempts[channel]+=1
-                            if attempts[channel]>max_retries:raise
+                            if attempts[channel]>max_retries and not continuous_recovery:raise
                             due[channel]=time.monotonic()+backoff(channel,attempts[channel])
                         else:
+                            if attempts[channel]:increment("reconnects")
                             attempts[channel]=0
                             channel_status(channel,"online")
                             due[channel]=time.monotonic()+cycle_seconds

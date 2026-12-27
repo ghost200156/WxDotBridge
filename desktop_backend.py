@@ -99,7 +99,8 @@ def mailbox(cfg,s):
         return Mail(cfg,s)
     raise BridgeError("unknown_mail_transport")
 
-def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=False,rid=None):
+def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=False,rid=None,
+           retry_requests=None,continuous_recovery=False):
     if enable_natural_chat and name!="run":raise BridgeError("invalid_natural_chat_action")
     base=Path(base)
     check_cancel(cancel)
@@ -196,7 +197,12 @@ def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=Fa
             if enable_natural_chat:s.activate_natural(ident,millis())
             emit("running","监听已启动；仅处理本人已授权的机器人私聊新文字")
             try:
-                run_relay(s,lambda:mailbox(cfg,s),lambda:WX(b),b,cancel,emit,on_pause=lambda:persist_pause(s))
+                # System-proxy observation is local and applies only to the
+                # SMTP/IMAP adapter, which can close a stale read-only session.
+                from gmail_net import route_observation
+                route_probe=route_observation if continuous_recovery and s.get("mail_transport")=="app-password" else None
+                run_relay(s,lambda:mailbox(cfg,s),lambda:WX(b),b,cancel,emit,on_pause=lambda:persist_pause(s),
+                          retry_requests=retry_requests,continuous_recovery=continuous_recovery,route_probe=route_probe)
             except SessionPaused:
                 persist_pause(s)
                 raise

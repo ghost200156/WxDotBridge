@@ -94,7 +94,7 @@ def demo_snapshot():
 
 # Runtime events are transient and never copied to logs. Reject arbitrary strings.
 _RUNTIME_STATES = {"online":"最近通信成功", "connecting":"连接中", "backoff":"等待重连", "stopped":"已停止"}
-_RUNTIME_COUNTERS = ("retries","received","cycles","last_poll_ms","last_cycle_ms","retry_in","smtp_retry_in","imap_retry_in")
+_RUNTIME_COUNTERS = ("reconnects","route_changes","wake_recoveries","retries","received","cycles","last_poll_ms","last_cycle_ms","retry_in","smtp_retry_in","imap_retry_in")
 def sanitize_runtime(value):
     if not isinstance(value,dict):return {}
     clean={}

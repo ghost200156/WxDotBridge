@@ -16,6 +16,10 @@ public record Job(string Rid, string Phase, long? CreatedMs, int? MailMs, int? R
         "mail_unknown" => "发信未知", "wx_unknown" => "回传未知", "wx_accepted_unconfirmed" => "回执待核对",
         "cancelled" => "已取消", "expired" => "已过期", "disabled" => "已停用", _ => "未知状态"
     };
+    public bool Matches(string query) => string.IsNullOrWhiteSpace(query) ||
+        Number.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase) ||
+        Label.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase) ||
+        Phase.Contains(query.Trim(),StringComparison.OrdinalIgnoreCase);
     public bool Review => Phase is "mail_unknown" or "wx_unknown" or "wx_accepted_unconfirmed";
     public bool Closed => Phase is "expired" or "cancelled" or "disabled";
     public string Color => Review ? "#995209" : Closed ? "#5C7078" : Phase=="done" ? "#057558" : "#305EAA";
@@ -66,6 +70,7 @@ public sealed class State
     public Job[] Rows { get; set; } = [];
     public Dictionary<string, System.Text.Json.JsonElement> Runtime { get; set; } = [];
     public string Diagnostic { get; set; } = "";
+    public string PerformanceSummary { get; set; } = "";
     [JsonPropertyName("copyText")] public string CopyText { get; set; } = "";
     public string Receipt { get; set; } = "";
     public string[] Messages { get; set; } = [];

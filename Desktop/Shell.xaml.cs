@@ -29,7 +29,13 @@ public partial class Shell : Window
     readonly FrameworkElement[] pages;
     readonly RadioButton[] filters;
     State state = new() { Error = true };
-    string category = "all", primary = "", loadedCategory = "";
+    string category = "all", primary = "", loadedCategory = "", appliedRequest = "";
+    Job[] latestRows = [];
+    bool jobsError;
+    bool TrayHidden => WindowState==WindowState.Minimized || !IsVisible;
+    string CurrentCategory => current==1 ? category : "all";
+    string CurrentRequest => demo ? CurrentCategory : (TrayHidden ? "connections|all" :
+        (current switch { 0=>"home",1=>"jobs",2=>"connections",_=>"diagnostics" })+"|"+CurrentCategory);
     string? selectRid;
     bool reading, again, compact, quitting, allowClose, audit;
     int current, generation, result;
@@ -44,6 +50,7 @@ public partial class Shell : Window
         Application.ResourceAssembly = typeof(Shell).Assembly;
         new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         InitializeComponent();
+        LocalVersion.Text="小牛马  ·  v"+typeof(Shell).Assembly.GetName().Version?.ToString(3);
         nav = [NavHome,NavTasks,NavConnect,NavHealth];
         pages = [Overview,QueuePage,Connections,Health];
         filters = [All,Pending,Confirmed,Review,ClosedTab];
@@ -114,12 +121,14 @@ public partial class Shell : Window
     {
         if (index==current) return;
         current=index;
+        generation++;
+        Pages.IsEnabled=false;
         for(int i=0;i<pages.Length;i++) pages[i].Visibility=VisibleWhen(i==current);
         nav[index].IsChecked=true;
         Heading.Text=(string)nav[index].Content;
         if (!audit && SystemParameters.ClientAreaAnimation)
             pages[index].BeginAnimation(OpacityProperty,new DoubleAnimation(.68,1,TimeSpan.FromMilliseconds(125)){FillBehavior=FillBehavior.Stop});
-        Landscape.SetListening(state.Running && !state.Stopping);
+        Landscape.SetListening(current==0 && !TrayHidden && state.Running && !state.Stopping);
         Refresh();
     }
 
@@ -138,7 +147,8 @@ public partial class Shell : Window
             do
             {
                 again=false;
-                string requested=current==1 ? category : "all";
+                string requested=CurrentRequest;
+                string requestedCategory=CurrentCategory;
                 int stamp=generation;
                 State? next;
                 try
@@ -152,10 +162,11 @@ public partial class Shell : Window
                     next=new State { Error=true,Active=state.Active };
                 }
                 foreach (string m in next.Messages) Notify(m);
-                if (stamp!=generation || requested!=(current==1 ? category : "all")) { again=true; continue; }
+                if (stamp!=generation || requested!=CurrentRequest) { again=true; continue; }
                 state=next;
+                appliedRequest=requested;
                 Pages.IsEnabled=!quitting;
-                ApplyState(next,requested);
+                if (!TrayHidden || audit) ApplyState(next,requestedCategory);
                 if (quitting && next.Active=="") { allowClose=true; Close(); return; }
                 if (audit) AdvanceAudit();
             } while (again && !allowClose);
@@ -190,7 +201,7 @@ public partial class Shell : Window
         MainAction.Content=button;
         MainAction.Tag=FindResource(icon);
         MainAction.IsEnabled=action!="" && s.Active!="oauth";
-        Landscape.SetListening(connected && !s.Backoff && WindowState!=WindowState.Minimized);
+        Landscape.SetListening(current==0 && connected && !s.Backoff && !TrayHidden);
         Updated.Text=s.Error ? "读取失败" : "更新于  "+DateTime.Now.ToString("HH:mm:ss");
         WxStatus.Text=s.Error ? "未知" : !s.Wechat ? "未绑定" : connected ? s.Channel("wechat") : "已绑定";
         GmailStatus.Text=s.Error ? "未知" : !s.Gmail ? "未授权" : connected ? s.Channel("gmail") : "已授权";
@@ -203,7 +214,7 @@ public partial class Shell : Window
         ReviewCount.Text=s.Error ? "—" : s.Review.ToString("N0");
         BadgeCount.Text=s.Pending>99 ? "99+" : s.Pending.ToString();
         TaskBadge.Visibility=VisibleWhen(s.Pending>0&&!compact);
-        if (requested=="all")
+        if (current==0 && requested=="all")
         {
             var recent=s.Rows.Take(3).ToArray();
             if (Recent.ItemsSource is not Job[] old || !old.SequenceEqual(recent)) Recent.ItemsSource=recent;
@@ -211,8 +222,9 @@ public partial class Shell : Window
             EmptyTitle.Text=s.Error ? "暂时无法读取任务" : "还没有消息任务";
             EmptyHint.Text=s.Error ? "请检查本机状态，然后刷新。" : connected ? "收到本人微信的新文字后，这里会显示转发进度。" : "连接并开始监听后，这里会显示最近的转发进度。";
         }
-        if (current==1 || (loadedCategory=="" && requested=="all")) UpdateJobs(s,requested);
+        if (current==1) UpdateJobs(s,requested);
 
+        if (current==2) {
         SetupTitle.Text=s.Error ? "状态暂不可用" : s.Busy ? "另一个窗口正在使用连接" : s.Enabled ? "已启用转发" :
             s.Fresh ? "第一步，设置转发地址" : !s.Gmail ? "下一步，授权 Gmail" : !s.Wechat ? "下一步，绑定本人微信" : "连接已就绪，请确认转发";
         SetupNote.Text=s.Error ? "请核对本目录 private-state 中的配置。应用不会覆盖已有身份。" :
@@ -243,6 +255,9 @@ public partial class Shell : Window
         Listen.Content=s.Active=="run" ? button : "开始监听";
         Listen.IsEnabled=(s.Active=="run" && MainAction.IsEnabled) || (s.Idle && s.Ready && s.Enabled && !cooling);
         ListenState.Text=title;
+        }
+
+        if (current==3) {
         WxLive.Text=s.Channel("wechat");
         SmtpLive.Text=s.Channel("smtp");
         ImapLive.Text=s.Channel("imap");
@@ -252,6 +267,8 @@ public partial class Shell : Window
         Observed.Text=s.ObservedN==0 ? "近期没有已确认且耗时完整的样本。" :
             $"最近 100 条中有 {s.ObservedN} 条可测：入队至微信接口确认 · 中位数 {Job.Duration(s.ObservedP50)} · "+
             (s.ObservedN<20 ? "不足 20 条，不显示 P95。" : $"P95 {Job.Duration(s.ObservedP95)}。");
+        Performance.Text=s.PerformanceSummary.Length>0 ? s.PerformanceSummary : demo ?
+            "离线示例：不采集真实进程开销。\n阶段样本和 CPU / 内存指标只在正式监听时提供。" : Observed.Text;
         WxReceipt.Text=s.Receipt=="" ? "暂无微信回传记录" : s.Receipt;
         Route.Text="Gmail  ·  "+s.RouteText;
         TestHint.Text=demo ? "仅演示检测结果，不会连接网络。" : s.Active=="run" ? "请先暂停监听，再测试三个服务的 TLS 连接。" : "只测试 TLS 连接，不登录账号、不读取或发送消息。";
@@ -264,6 +281,7 @@ public partial class Shell : Window
         Diagnose.Content=s.Active=="diagnose"?"取消自检":"开始自检";
         Diagnose.IsEnabled=!s.Busy && !s.Stopping && s.Active is "" or "diagnose";
         Copy.IsEnabled=s.CopyText.Length>0;
+        }
     }
     Brush FindBrush(string key) => (Brush)FindResource(key);
     static string ActionName(string action) => action switch {
@@ -281,12 +299,28 @@ public partial class Shell : Window
         string? wanted=selectRid ?? (requested==loadedCategory ? (Jobs.SelectedItem as Job)?.Rid : null);
         bool changed=requested!=loadedCategory;
         loadedCategory=requested;
-        if (!jobs.SequenceEqual(s.Rows))
+        latestRows=s.Rows;
+        jobsError=s.Error;
+        RefreshJobsDisplay(wanted,changed || selectRid!=null);
+        selectRid=null;
+    }
+
+    void SearchChanged(object sender,TextChangedEventArgs e)
+    {
+        if (Jobs==null || NoJobs==null || SearchCount==null || loadedCategory!=category) return;
+        RefreshJobsDisplay((Jobs.SelectedItem as Job)?.Rid,false);
+    }
+    void ClearSearchClick(object sender,RoutedEventArgs e) => JobSearch.Clear();
+
+    void RefreshJobsDisplay(string? wanted,bool scroll)
+    {
+        var filtered=latestRows.Where(j=>j.Matches(JobSearch.Text)).ToArray();
+        if (!jobs.SequenceEqual(filtered))
         {
             // Keep containers for unchanged records and move only rows affected by a new arrival.
-            for (int i=0;i<s.Rows.Length;i++)
+            for (int i=0;i<filtered.Length;i++)
             {
-                Job row=s.Rows[i];
+                Job row=filtered[i];
                 if (i<jobs.Count && jobs[i].Rid==row.Rid)
                 {
                     if (jobs[i]!=row) jobs[i]=row;
@@ -298,12 +332,13 @@ public partial class Shell : Window
                 if (old<0) jobs.Insert(i,row);
                 else { jobs.Move(old,i); if (jobs[i]!=row) jobs[i]=row; }
             }
-            while (jobs.Count>s.Rows.Length) jobs.RemoveAt(jobs.Count-1);
+            while (jobs.Count>filtered.Length) jobs.RemoveAt(jobs.Count-1);
         }
         Jobs.SelectedItem=jobs.FirstOrDefault(j=>j.Rid==wanted)??jobs.FirstOrDefault();
-        if ((changed || selectRid!=null) && Jobs.SelectedItem!=null) Jobs.ScrollIntoView(Jobs.SelectedItem);
-        selectRid=null;
-        NoJobs.Text=s.Error ? "本机任务暂不可用" : "这个分类还没有任务";
+        if (scroll && Jobs.SelectedItem!=null) Jobs.ScrollIntoView(Jobs.SelectedItem);
+        SearchCount.Text=$"显示 {jobs.Count} / {latestRows.Length} 条";
+        NoJobs.Text=jobsError ? "本机任务暂不可用" : string.IsNullOrWhiteSpace(JobSearch.Text) ?
+            "这个分类还没有任务" : "没有匹配任务，试试其他关键词";
         NoJobs.Visibility=VisibleWhen(jobs.Count==0);
         DisplayJob();
     }
@@ -316,8 +351,11 @@ public partial class Shell : Window
         Details.Visibility=VisibleWhen(j!=null);
         SelectHint.Visibility=VisibleWhen(j==null);
         if (j==null) { detailed=null; return; }
+        bool fresh=appliedRequest==CurrentRequest && !state.Error;
+        RetryQueued.Visibility=VisibleWhen(j.Phase=="queued" && j.Source!="notice-v1" && state.Active=="run");
+        RetryQueued.IsEnabled=fresh && !demo && state.Running && !state.Stopping && !state.Busy;
         CancelJob.Visibility=VisibleWhen(j.Phase is "queued" or "media_queued");
-        CancelJob.IsEnabled=state.Idle || (state.Active=="run"&&!state.Stopping);
+        CancelJob.IsEnabled=fresh && (state.Idle || (state.Active=="run"&&!state.Stopping));
         CancelJob.Content=state.Active=="run" ? "先暂停监听" : "取消排队任务";
         if (detailed==j) return;
         detailed=j;
@@ -346,18 +384,30 @@ public partial class Shell : Window
     {
         if (Recent.SelectedItem is not Job j) return;
         Recent.SelectedItem=null;
+        JobSearch.Clear();
         selectRid=j.Rid;
         ShowJobs("all");
     }
     void ShowJobs(string filter)
     {
-        category=filter;
+        if (category!=filter) { category=filter; generation++; Pages.IsEnabled=false; }
         filters.First(b=>(string)b.Tag==filter).IsChecked=true;
         if (current!=1) SetPage(1);
         else Refresh();
     }
+    void RetryQueuedClick(object sender,RoutedEventArgs e)
+    {
+        if (demo || quitting || !RetryQueued.IsEnabled || appliedRequest!=CurrentRequest || state.Error ||
+            state.Active!="run" || !state.Running || state.Stopping || state.Busy ||
+            Jobs.SelectedItem is not Job { Phase:"queued" } j || j.Source=="notice-v1") return;
+        // This only requests an immediate queue inspection, never reconstructs a submitted task.
+        RetryQueued.IsEnabled=false;
+        command("retry_queued",j.Rid);
+        Refresh();
+    }
     void CancelJobClick(object sender,RoutedEventArgs e)
     {
+        if (appliedRequest!=CurrentRequest || state.Error) return;
         if (state.Active=="run") { Begin("stop"); return; }
         if (!state.Idle || Jobs.SelectedItem is not Job { Phase:"queued" or "media_queued" } j) return;
         if (Confirm("取消排队任务",$"确认取消 {j.Number}？仅在邮件尚未提交时生效，取消后不会再次发送。","取消任务"))
@@ -412,6 +462,7 @@ public partial class Shell : Window
     }
     void CopyClick(object sender,RoutedEventArgs e)
     {
+        if (current!=3 || appliedRequest!=CurrentRequest || state.CopyText.Length==0) return;
         try { Clipboard.SetText(state.CopyText); Notify("已复制脱敏诊断。"); }
         catch { Notify("剪贴板暂不可用，请稍后再试。"); }
     }
@@ -439,6 +490,7 @@ public partial class Shell : Window
         if (!IsVisible) Show();
         if (WindowState==WindowState.Minimized) WindowState=lastState;
         Activate(); prompt?.Activate();
+        RefreshSoon();
     }
     WindowState lastState;
     void WindowChanged()
@@ -446,6 +498,13 @@ public partial class Shell : Window
         Landscape.SetListening(IsVisible && current==0 && state.Running && WindowState!=WindowState.Minimized);
         if (WindowState!=WindowState.Minimized)
         {
+            if (tick.Interval>TimeSpan.FromSeconds(2))
+            {
+                tick.Interval=TimeSpan.FromSeconds(2);
+                generation++;
+                Pages.IsEnabled=false;
+                RefreshSoon();
+            }
             lastState=WindowState;
             bool max=WindowState==WindowState.Maximized;
             Surface.Margin=new Thickness(max ? SystemParameters.WindowResizeBorderThickness.Left+4 : 0);
@@ -454,6 +513,8 @@ public partial class Shell : Window
             return;
         }
         if (prompt!=null || quitting) { Restore();return; }
+        tick.Interval=TimeSpan.FromSeconds(8);
+        generation++;
         try
         {
             if (tray==null)

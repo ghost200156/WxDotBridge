@@ -46,11 +46,63 @@ def read_recent(conn,category="all",limit=100):
         result.append(row)
     return result
 
-def duration_stats(rows):
-    """Nearest-rank percentiles of OBSERVED, confirmed jobs in the most recent 100 rows."""
+def stage_stats(rows):
+    """Nearest rank by stage, confirmed requests only, newest 100 input rows."""
     import math
-    values=sorted(r["total_ms"] for r in rows[:100] if isinstance(r,dict) and r.get("phase")=="done" and r.get("source")!="notice-v1"
-        and type(r.get("total_ms")) is int and 0<=r["total_ms"]<2**53)
-    n=len(values)
-    return {"n":n,"p50":values[math.ceil(n*.5)-1] if n else None,
-        "p95":values[math.ceil(n*.95)-1] if n>=20 else None}
+    result={}
+    confirmed=[r for r in rows[:100] if isinstance(r,dict) and r.get("phase")=="done" and r.get("source")!="notice-v1"]
+    for field in ("mail_ms","reply_ms","return_ms","total_ms"):
+        nums=sorted(r[field] for r in confirmed if type(r.get(field)) is int and 0<=r[field]<2**53)
+        n=len(nums)
+        result[field]={"n":n,"p50":nums[math.ceil(n*.5)-1] if n else None,
+                       "p95":nums[math.ceil(n*.95)-1] if n>=20 else None}
+    return result
+
+def duration_stats(rows):
+    return stage_stats(rows)["total_ms"]
+
+class ProcessSampler:
+    """CPU in one-core equivalents; idle = no queued/in-flight jobs at both observations.
+    Keep only aggregates. Ignore long observation gaps, including sleep or a hidden window.
+    """
+    def __init__(self):
+        self.previous=None
+        self.cpu=None
+        self.idle_cpu=self.idle_wall=0.
+        self.idle_n=0
+
+    def observe(self,wall,cpu,idle):
+        if self.previous is not None:
+            w,c,i=self.previous
+            if 0<=wall-w<1.:return
+            self.cpu=None
+            if 1.<=wall-w<=60. and cpu>=c:
+                self.cpu=100.*(cpu-c)/(wall-w)
+                if idle and i:
+                    self.idle_cpu+=cpu-c;self.idle_wall+=wall-w;self.idle_n+=1
+        self.previous=(wall,cpu,idle)
+
+def process_working_set():
+    """Current process only, Windows working set in bytes. Unsupported is unknown."""
+    try:
+        import win32api, win32process
+        value=win32process.GetProcessMemoryInfo(win32api.GetCurrentProcess())["WorkingSetSize"]
+        return value if type(value) is int and value>0 else None
+    except (ImportError,AttributeError,OSError,KeyError):return None
+
+def performance_summary(stats, sampler, rss, runtime):
+    def dur(v):
+        return "—" if v is None else (f"{v} ms" if v<1000 else f"{v/1000:.1f} 秒")
+    def pct(v):return "—" if v is None else f"{v:.1f}%"
+    lines=[]
+    for key,label in (("mail_ms","入队 → 发信"),("reply_ms","发信 → 收到回复"),("return_ms","收到回复 → 微信确认"),("total_ms","端到端")):
+        d=stats[key]
+        lines.append(f"{label}：n={d['n']}  ·  P50 {dur(d['p50'])}  ·  P95 {dur(d['p95'])}")
+    lines.append("最近 100 条记录中的已确认请求；少于 20 个有效样本不报 P95。")
+    idle=(100*sampler.idle_cpu/sampler.idle_wall if sampler.idle_wall else None)
+    memory="—" if rss is None else f"{rss/(1024**2):.1f} MiB"
+    lines.append(f"本进程：CPU {pct(sampler.cpu)}（按单核计） · 工作集 {memory}")
+    lines.append(f"无待处理任务时 CPU {pct(idle)}（{sampler.idle_n} 个观测区间，累计 {sampler.idle_wall:.0f} 秒）")
+    def count(k):return str(runtime[k]) if type(runtime.get(k)) is int and 0<=runtime[k]<=10**9 else "—"
+    lines.append(f"本次监听：连接重建 {count('reconnects')} · 代理变化 {count('route_changes')} · 长间隔恢复 {count('wake_recoveries')}")
+    return "\n".join(lines)

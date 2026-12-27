@@ -105,3 +105,5 @@
 !/verify_first_upgrade.py
 !/test_optional_features.py
 !/OPTIONAL_CHANNELS.md
+!/test_v011_recovery.py
+!/test_v011_metrics.py

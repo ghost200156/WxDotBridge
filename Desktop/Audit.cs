@@ -69,6 +69,17 @@ public partial class Shell
                         Capture("overview"); ShowJobs("all"); break;
                     case 1:
                         Require(jobs.Count==35 && detailed!=null,"jobs");
+                        var target=jobs[3];
+                        JobSearch.Text=target.Number.ToLowerInvariant();
+                        Require(jobs.Count==1 && detailed?.Rid==target.Rid,"short-number search");
+                        Require(!RetryQueued.IsEnabled,"demo must not force retry");
+                        JobSearch.Text="回传未知";
+                        Require(jobs.Count==1 && detailed?.Review==true && !RetryQueued.IsVisible,"unknown search");
+                        JobSearch.Clear();
+                        Require(jobs.Count==35,"clear search");
+                        JobSearch.Text="no-result";
+                        Require(jobs.Count==0 && NoJobs.IsVisible,"empty search");
+                        JobSearch.Clear();
                         Jobs.SelectedIndex=2;
                         Require(detailed?.Review==true && !CancelJob.IsVisible,"unknown state");
                         Capture("tasks"); ShowJobs("review");break;
@@ -108,7 +119,7 @@ public partial class Shell
                         Capture("compact-connections");SetPage(3);break;
                     case 14:
                         Capture("compact-diagnostics");
-                        File.AppendAllText(Path.Combine(auditPath,"qa.txt"),"PASS  four pages, compact, filters, details, pause, cancellation, diagnostics (offline)\n");
+                        File.AppendAllText(Path.Combine(auditPath,"qa.txt"),"PASS  four pages, compact, filters, local search, safe retry UI guards, details, pause, cancellation, diagnostics (offline)\n");
                         allowClose=true;Close();return;
                 }
                 step=n+1;

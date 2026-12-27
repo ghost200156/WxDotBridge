@@ -112,7 +112,7 @@
                         <Path Style="{StaticResource Symbol}" Data="{StaticResource Shield}" Width="20" Height="20"/>
                         <StackPanel x:Name="LocalNote" Margin="12,0,0,0">
                             <TextBlock FontSize="13" FontWeight="SemiBold" Text="本机运行" x:Name="LocalText"/>
-                            <TextBlock FontSize="12" Foreground="{StaticResource Secondary}" Margin="0,3,0,0" Text="小牛马  ·  v0.8"/>
+                            <TextBlock x:Name="LocalVersion" FontSize="12" Foreground="{StaticResource Secondary}" Margin="0,3,0,0" Text="小牛马"/>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
@@ -259,8 +259,9 @@
                 </ScrollViewer>
                 <Grid x:Name="QueuePage" Visibility="Collapsed">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-                    <DockPanel Margin="0,0,0,16">
-                        <TextBlock x:Name="RowLimit" DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="各分类显示最近 100 条"/>
+                    <StackPanel Margin="0,0,0,14">
+                    <DockPanel>
+                        <TextBlock x:Name="RowLimit" DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="分类内最近 100 条"/>
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="All" Style="{StaticResource Tab}" Tag="all" Content="全部" Click="FilterClick"/>
                             <RadioButton x:Name="Pending" Style="{StaticResource Tab}" Tag="pending" Content="处理中" Click="FilterClick"/>
@@ -269,6 +270,20 @@
                             <RadioButton x:Name="ClosedTab" Style="{StaticResource Tab}" Tag="closed" Content="已关闭" Click="FilterClick"/>
                         </StackPanel>
                     </DockPanel>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource Card}" Padding="10,5">
+                            <DockPanel>
+                                <TextBlock Text="编号 / 状态" Foreground="{StaticResource Secondary}" VerticalAlignment="Center" Margin="4,0,12,0"/>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Content="清除" Click="ClearSearchClick" MinHeight="26"/>
+                                <TextBox x:Name="JobSearch" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center"
+                                         MinWidth="95" Margin="0,0,8,0" Padding="4,5" MaxLength="32" TextChanged="SearchChanged"
+                                         AutomationProperties.Name="按任务短编号或处理状态筛选" ToolTip="输入任务编号末八位、中文状态或英文阶段"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock x:Name="SearchCount" Grid.Column="1" Style="{StaticResource Meta}" Margin="12,0,0,0" VerticalAlignment="Center" Text="分类内最近 100 条"/>
+                    </Grid>
+                    </StackPanel>
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition x:Name="DetailWidth" Width="310"/></Grid.ColumnDefinitions>
                         <Border Style="{StaticResource Card}" Padding="0,2,0,9">
@@ -310,7 +325,9 @@
                                         <DockPanel><TextBlock DockPanel.Dock="Right" x:Name="Ack" FontWeight="SemiBold"/><TextBlock Text="分段回执" Style="{StaticResource ItemTitle}"/></DockPanel>
                                         <UniformGrid x:Name="Segments" Rows="1" Height="6" Margin="0,13,0,5"/>
                                         <TextBlock x:Name="FragmentNote" Style="{StaticResource Minor}"/>
-                                        <Button x:Name="CancelJob" Margin="0,20,0,0" Foreground="{StaticResource Danger}" Content="取消排队任务" Click="CancelJobClick"/>
+                                        <Button x:Name="RetryQueued" Margin="0,20,0,0" Style="{StaticResource Primary}" Content="立即检查排队" Click="RetryQueuedClick"
+                                                Visibility="Collapsed" ToolTip="仅唤醒当前队列检查，不重发未知或已提交任务"/>
+                                        <Button x:Name="CancelJob" Margin="0,10,0,0" Foreground="{StaticResource Danger}" Content="取消排队任务" Click="CancelJobClick"/>
                                     </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
@@ -411,8 +428,17 @@
                                 <Border Style="{StaticResource Rule}" Margin="0,17,0,10"/>
                                 <TextBlock x:Name="RuntimeStats" Style="{StaticResource Minor}"/>
                                 <TextBlock x:Name="Timings" Style="{StaticResource Minor}"/>
-                                <TextBlock x:Name="Observed" Style="{StaticResource Minor}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="Observed" Style="{StaticResource Minor}" TextWrapping="Wrap" Visibility="Collapsed"/>
                                 <TextBlock x:Name="WxReceipt" Style="{StaticResource Minor}"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Heading}" Text="性能与延迟" Margin="0,23,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="22,19">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource ItemTitle}" Text="可观测样本  ·  本机资源"/>
+                                <TextBlock Style="{StaticResource Minor}" Margin="0,6,0,12" Text="仅统计本机已确认任务及本进程开销；不等同手机实收或服务器耗时。"/>
+                                <Border Style="{StaticResource Rule}" Margin="0,0,0,12"/>
+                                <TextBlock x:Name="Performance" Foreground="#365C58" TextWrapping="Wrap" LineHeight="24" Text="暂未采集"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource Heading}" Text="网络自检" Margin="0,23,0,12"/>

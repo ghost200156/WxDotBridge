@@ -91,7 +91,7 @@ def verify():
             assert find("Status").Text=="等待连接"
             capture(find("Surface"),"first-open")
             click("MainAction")
-            yield lambda:find("Setup").IsVisible
+            yield lambda:find("Setup").IsVisible and find("Setup").IsEnabled
             capture(find("Surface"),"first-settings")
             click("Setup")
             yield dialog
@@ -130,6 +130,7 @@ def verify():
             yield lambda:not shell.IsVisible or shell.WindowState==WindowState.Minimized
             shell.Show()
             shell.WindowState=WindowState.Normal
+            yield lambda:find("Listen").IsEnabled
             click("Listen")
             yield lambda:in_poll.is_set() and find("ListenState").Text=="正在监听"
             click("Listen")
@@ -163,8 +164,17 @@ def verify():
             yield lambda:jobs.Items[0].Phase=="wx_unknown"
             assert selected==jobs.SelectedItem.Rid and scroll.VerticalOffset==offset
             print(f"PASS  100 rows, retained selection and scroll offset {offset} DIP after database refresh")
+            search=find("JobSearch")
+            search.Text="回传未知"
+            assert jobs.Items.Count==1 and jobs.SelectedItem.Phase=="wx_unknown"
+            assert not find("RetryQueued").IsVisible
+            search.Text="00000019"
+            assert jobs.Items.Count==1 and jobs.SelectedItem.Rid.endswith("00000019")
+            search.Text=""
+            assert jobs.Items.Count==100
+            print("PASS task search by phase and short ID; unknown retry unavailable")
             find("NavConnect").RaiseEvent(RoutedEventArgs(Button.ClickEvent))
-            yield lambda:find("Listen").IsVisible
+            yield lambda:find("Listen").IsVisible and find("Listen").IsEnabled
             in_poll.clear()
             release.clear()
             click("Listen")
