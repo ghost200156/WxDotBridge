@@ -67,6 +67,11 @@ public sealed class State
     [JsonPropertyName("copyText")] public string CopyText { get; set; } = "";
     public string Receipt { get; set; } = "";
     public string[] Messages { get; set; } = [];
+    public string UpdateStatus { get; set; } = "";
+    public string AppVersion { get; set; } = "";
+    public string UpdatePending { get; set; } = "";
+    public bool UpdateEnabled { get; set; }
+    public bool UpdateBusy { get; set; }
     public bool Idle => !Error && !Busy && Active=="";
     public bool Ready => Gmail && Wechat;
     public int Count(params string[] keys) => keys.Sum(k=>Counts.GetValueOrDefault(k));

@@ -249,6 +249,11 @@ public partial class Shell : Window
         Route.Text="Gmail  ·  "+s.RouteText;
         TestHint.Text=demo ? "仅演示检测结果，不会连接网络。" : s.Active=="run" ? "请先暂停监听，再测试三个服务的 TLS 连接。" : "只测试 TLS 连接，不登录账号、不读取或发送消息。";
         TestResult.Text=s.Active=="diagnose" ? "正在检查 Gmail 和微信连接…" : s.Diagnostic;
+        UpdateLabel.Text=demo?"版本更新 · 离线示例":"当前版本  "+s.AppVersion;
+        UpdateInfo.Text=demo?"示例不联网。":s.UpdateStatus;
+        UpdateToggle.Content=s.UpdateEnabled?"关闭自动更新":"开启自动更新";
+        UpdateCheck.IsEnabled=UpdateToggle.IsEnabled=!demo && !s.UpdateBusy;
+        UpdateOnce.IsEnabled=!demo && !s.UpdateBusy && s.UpdatePending.Length>0;
         Diagnose.Content=s.Active=="diagnose"?"取消自检":"开始自检";
         Diagnose.IsEnabled=!s.Busy && !s.Stopping && s.Active is "" or "diagnose";
         Copy.IsEnabled=s.CopyText.Length>0;
@@ -374,6 +379,14 @@ public partial class Shell : Window
         if (action=="stop") { ClearPrompt(); Log("已请求安全停止。"); }
         else Log(ActionName(action)+"…");
         Refresh();
+    }
+    void UpdateClick(object sender,RoutedEventArgs e)
+    {
+        if(demo || quitting || state.UpdateBusy) return;
+        string action=(string)((Button)sender).CommandParameter;
+        if(action=="toggle_updates" && !state.UpdateEnabled && !Confirm("自动更新","仅使用发布者已签名的 GitHub 正式发行版。校验通过、任务空闲且下次启动桌面时切换；不会重启正在使用的桥接。","开启自动更新"))return;
+        if(action=="request_update" && !Confirm("安装已校验的更新","正常退出并重新打开桌面时尝试本次更新。若队列尚未完成或仓库无法核验，会继续使用旧版本。","下次打开时安装"))return;
+        command(action,""); Refresh();
     }
     void DiagnoseClick(object sender,RoutedEventArgs e) => Begin(state.Active=="diagnose"?"stop":"diagnose");
     void ReloadClick(object sender,RoutedEventArgs e) => Refresh();

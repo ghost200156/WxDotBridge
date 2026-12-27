@@ -419,6 +419,16 @@
                                 <TextBlock x:Name="TestResult" TextWrapping="Wrap" Foreground="#365C58" LineHeight="24"/>
                             </StackPanel>
                         </Border>
+                        <TextBlock Style="{StaticResource Heading}" Text="版本更新" Margin="0,23,0,12"/>
+                        <Border Style="{StaticResource Card}" Padding="22,19"><StackPanel>
+                            <TextBlock x:Name="UpdateLabel" Style="{StaticResource ItemTitle}"/>
+                            <TextBlock x:Name="UpdateInfo" Style="{StaticResource Minor}" TextWrapping="Wrap" Margin="0,5,0,8"/>
+                            <WrapPanel>
+                                <Button x:Name="UpdateCheck" Content="检查更新" CommandParameter="check_update" Click="UpdateClick" Margin="0,0,6,4"/>
+                                <Button x:Name="UpdateOnce" Content="下次打开时安装" CommandParameter="request_update" Click="UpdateClick" Margin="0,0,6,4"/>
+                                <Button x:Name="UpdateToggle" CommandParameter="toggle_updates" Click="UpdateClick" Margin="0,0,6,4"/>
+                            </WrapPanel>
+                        </StackPanel></Border>
                         <DockPanel Margin="0,23,0,12">
                             <TextBlock DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="仅本次打开期间保留"/>
                             <TextBlock Style="{StaticResource Heading}" Text="操作记录"/>

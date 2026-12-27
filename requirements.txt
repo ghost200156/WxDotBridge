@@ -4,3 +4,4 @@ google-auth-oauthlib>=1.2.1,<2
 qrcode>=8,<9
 pywin32>=310; sys_platform == "win32"
 pythonnet>=3.0.5,<4; sys_platform == "win32"
+cryptography>=44,<52

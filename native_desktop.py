@@ -1,4 +1,9 @@
 """In-process WPF host. Python owns the instance lock, Store and relay lifetime."""
+if __name__=="__main__":
+    from desktop_boot import main as boot
+    raise SystemExit(boot())
+from update_engine import home_for
+from update_manager import Manager
 import argparse
 import ctypes
 import hashlib
@@ -13,7 +18,8 @@ from bridge import validate_config, exclusive
 from core import BridgeError, safe_wx_diagnostic
 
 ROOT=Path(__file__).resolve().parent
-MARKER=ROOT/"WXD_UPGRADE_IN_PROGRESS.json"
+HOME=home_for(ROOT)
+MARKER=HOME/"WXD_UPGRADE_IN_PROGRESS.json"
 CATEGORIES={"all","pending","confirmed","review","closed"}
 ACTIONS={**ui.ACTIONS,"setup":"设置邮箱"}
 ERRORS={
@@ -61,7 +67,8 @@ def allowed(action,s):
     return action=="run" and s["enabled"]
 
 class Session:
-    def __init__(self,base=backend.BASE):
+    def __init__(self,base=None):
+        if base is None:base=HOME/"private-state"
         self.base=base
         self.window=None
         self.worker=None
@@ -72,6 +79,7 @@ class Session:
         self.diagnostic={}
         self.events=queue.SimpleQueue()
         self.guard=threading.RLock()
+        self.updates=Manager(self.base.parent,self.notify)
 
     def notify(self):
         if self.window is not None:self.window.RefreshSoon()
@@ -105,6 +113,8 @@ class Session:
         if kind!="runtime":self.notify()
 
     def command(self,action,rid="",*,natural=False):
+        if action in ("toggle_updates","check_update","request_update") and not rid:
+            self.updates.begin(action);return
         if action=="stop":
             with self.guard:
                 if self.active:self.cancel.set()
@@ -151,6 +161,7 @@ class Session:
 
     def read(self,category):
         if category not in CATEGORIES:raise ValueError("unknown category")
+        self.updates.begin("check_update",auto=True)
         # Only short state transitions are synchronized. SQLite reads stay on the WPF pool thread.
         with self.guard:
             active=self.active
@@ -177,7 +188,7 @@ class Session:
             gmail=s["gmail"],wechat=s["wechat"],enabled=s["enabled"],natural=s.get("chat_policy")=="natural",
             owner=ui.mask(s.get("owner")),dot=ui.mask(s.get("dot")),appPassword=s.get("mode")=="app-password",
             route=s.get("gmail_route","unknown"),cooldown=ui.safe_int(s.get("cooldown")) or 0,
-            counts=safe_counts,rows=rows,runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
+            **self.updates.view(),counts=safe_counts,rows=rows,runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
             copyText=ui.diagnostic_clipboard(s,runtime,diag),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)
 
@@ -210,7 +221,7 @@ def main():
     demo=args.demo or args.smoke_test
     mutex=None
     if not demo:
-        name="Local\\WxDotBridgeDesktop-"+hashlib.sha256(str(ROOT).lower().encode()).hexdigest()[:16]
+        name="Local\\WxDotBridgeDesktop-"+hashlib.sha256(str(HOME).lower().encode()).hexdigest()[:16]
         mutex=win32event.CreateMutex(None,False,name)
         if win32api.GetLastError()==winerror.ERROR_ALREADY_EXISTS:
             win32api.MessageBox(0,"本目录的微信桥已打开，请查看任务栏或托盘。","微信桥",0x40)

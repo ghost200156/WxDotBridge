@@ -92,3 +92,10 @@
 !/history/v05/SOURCE_MANIFEST.json
 !/history/v05/UPGRADE_GUIDE.md
 !/history/v05/UPGRADE_TO_V05.cmd.txt
+!/desktop_boot.py
+!/update_engine.py
+!/update_manager.py
+!/package_release.py
+!/test_updates.py
+!/release_identity.py
+!/UPDATE.md
