@@ -90,6 +90,24 @@ def verify():
             assert not base.exists()
             assert find("Status").Text=="等待连接"
             capture(find("Surface"),"first-open")
+            # Drive the real button and worker. Only the HTTP response is simulated;
+            # network and accounts stay unavailable throughout this test.
+            find("NavHealth").RaiseEvent(RoutedEventArgs(Button.ClickEvent))
+            yield lambda:find("UpdateCheck").IsEnabled and find("UpdateCheck").IsVisible
+            import email.message, io, urllib.error
+            headers=email.message.Message()
+            headers["X-RateLimit-Remaining"]="0"
+            headers["X-RateLimit-Reset"]=str(int(time.time())+120)
+            error=urllib.error.HTTPError("https://api.github.com/",403,"Forbidden",headers,io.BytesIO())
+            with patch("urllib.request.OpenerDirector.open",side_effect=error) as http:
+                click("UpdateCheck")
+                yield lambda:not find("UpdateCheck").IsEnabled and find("UpdateToggle").IsEnabled and session.updates.view().get("update_retry_seconds",0)>0
+                yield lambda:find("UpdateCheck").Content=="稍后可重试"
+                assert "GitHub" in find("UpdateInfo").Text and "最新稳定版" not in find("UpdateInfo").Text
+                assert http.call_count==1 and not find("UpdateOnce").IsEnabled
+                print("PASS real update button: synthetic HTTP 403 quota=0 -> rate-limit notice, check disabled, preference still available, one request")
+            find("NavHome").RaiseEvent(RoutedEventArgs(Button.ClickEvent))
+            yield lambda:find("MainAction").IsEnabled and find("MainAction").IsVisible
             click("MainAction")
             yield lambda:find("Setup").IsVisible and find("Setup").IsEnabled
             capture(find("Surface"),"first-settings")

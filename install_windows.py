@@ -92,8 +92,15 @@ native_desktop.load_ui()
     run([py,"-E","-B","-c",verification,target,root/"signed-runtime.zip"])
     marker.unlink()
     if smoke:
-        # The user's actual startup command in offline demo mode.
-        subprocess.run(f'cmd.exe /d /s /c ""{target/"DESKTOP.cmd"}" --smoke-test"',check=True,timeout=240,stdin=subprocess.DEVNULL)
+        # DESKTOP.cmd refuses to start with the incomplete marker present.
+        # If the requested offline launch fails, restore that gate rather than
+        # leave a failed installation looking ready for a live listener.
+        try:
+            subprocess.run([os.environ.get("ComSpec","cmd.exe"),"/d","/c","DESKTOP.cmd","--smoke-test"],
+                           cwd=target,check=True,timeout=240,stdin=subprocess.DEVNULL)
+        except BaseException:
+            marker.write_text('{"installation":"smoke-test-incomplete"}',encoding="utf8")
+            raise
     return target
 
 def main():

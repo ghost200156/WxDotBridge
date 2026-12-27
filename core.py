@@ -627,6 +627,15 @@ def process_media(store,mail,weixin,clock,stop,budget,report):
         if clock()-j["created"]>=WINDOW*1000 or not consent(store,"media"):
             store.phase(j["rid"],"media_queued","expired",now=clock(),body=None,ctx=None);continue
         if not store.phase(j["rid"],"media_queued","mail_sending",now=clock()):continue
+        # A pause can arrive during the durable claim. No SMTP adapter has
+        # been entered yet: restore the original encrypted descriptor only
+        # at this provably unsent boundary (never after an ambiguous write).
+        if stop():
+            if not store.phase(j["rid"],"mail_sending","media_queued",now=clock()):
+                raise BridgeError("unexpected_mail_send_state")
+            return
+        if clock()-j["created"]>=WINDOW*1000:
+            store.phase(j["rid"],"mail_sending","expired",now=clock(),body=None,ctx=None);continue
         try:
             thread,msgid=sender(j["rid"],caption,asset)
             if not thread or not msgid:raise BridgeError("missing_mail_receipt")
@@ -660,6 +669,16 @@ def send_files(store,weixin,clock,stop,budget,report):
             report("media_file_skipped");continue
         # Payload removed before dispatch: even after a crash there's no replay.
         if not store.phase(j["rid"],"file_reply_ready","wx_sending",now=clock(),outgoing_media=None,fragment_count=1,fragment_next=0):continue
+        # Before entering the upload adapter, we can still prove nothing was
+        # attempted. Do not mistake a user pause during the DB claim for an
+        # unknown remote delivery. Keep the encrypted payload for manual resume.
+        if stop():
+            if not store.phase(j["rid"],"wx_sending","file_reply_ready",now=clock(),outgoing_media=j["outgoing_media"]):
+                raise BridgeError("unexpected_wechat_send_state")
+            return sent
+        if clock()-j["created"]>=WINDOW*1000:
+            store.phase(j["rid"],"wx_sending","expired",now=clock(),ctx=None,body=None,outgoing_media=None)
+            report("media_file_skipped");continue
         try:
             sent+=1
             receipt=sender(ctx,asset,digest("wx-file-v1",j["rid"])[:32],

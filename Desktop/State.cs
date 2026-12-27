@@ -89,6 +89,8 @@ public sealed class State
     public string UpdatePending { get; set; } = "";
     public bool UpdateEnabled { get; set; }
     public bool UpdateBusy { get; set; }
+    public bool UpdateChecking { get; set; }
+    public int UpdateRetrySeconds { get; set; }
     public bool MediaEnabled { get; set; }
     public bool NoticesEnabled { get; set; }
     public bool Idle => !Error && !Busy && Active=="";

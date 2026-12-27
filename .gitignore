@@ -114,3 +114,5 @@
 !/build_windows_bundle.py
 !/test_install_windows.py
 !/WINDOWS_INSTALL.md
+!/test_v013_updates.py
+!/test_v013_reliability.py

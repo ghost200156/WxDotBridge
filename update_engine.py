@@ -7,7 +7,7 @@ from pathlib import Path
 REPO="ghost200156/WxDotBridge"
 REPO_ID=1513595932
 ASSET="WxDotBridge-desktop.zip"
-BASE_VERSION="0.12.0"
+BASE_VERSION="0.13.0"
 CAP=24*1024*1024
 PUBLISHER_KEY="e55c6c604d765c58545a68c5cddfd89c74019a412c69e192ab31cbc1bb6987c5"
 ABI=1
@@ -65,23 +65,22 @@ class Asset:
     asset_id:int
     size:int
     digest:str
+# Load only the trusted base helper under a separate identity. Importing
+# update_manager by its public name here would pin the root UI helper in
+# sys.modules before desktop_boot chooses a verified slot.
+_bootstrap_helpers=None
+def _bootstrap_update_helpers():
+    global _bootstrap_helpers
+    if _bootstrap_helpers is None:
+        import importlib.util
+        path=clean(Path(__file__).absolute().parent/"update_manager.py")
+        spec=importlib.util.spec_from_file_location("_wxd_bootstrap_update_helpers",path)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _bootstrap_helpers=module
+    return _bootstrap_helpers
 def github(endpoint,binary=False):
-    """Anonymous, HTTPS-only published releases. No user credentials; no shell or arbitrary URL."""
-    import urllib.request,urllib.parse
-    if endpoint not in ("","/releases/latest") and not re.fullmatch(r"/releases/assets/[1-9][0-9]*",endpoint):fail("origin")
-    class Redirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self,req,fp,code,msg,headers,newurl):
-            parsed=urllib.parse.urlsplit(newurl)
-            if parsed.scheme!="https" or parsed.hostname not in ("api.github.com","github.com","release-assets.githubusercontent.com","objects.githubusercontent.com") or parsed.port not in (443,None) or parsed.username or parsed.password:fail("origin")
-            return super().redirect_request(req,fp,code,msg,headers,newurl)
-    req=urllib.request.Request("https://api.github.com/repos/"+REPO+endpoint,
-        headers={"User-Agent":"WxDotBridge-Update/1","Accept":"application/octet-stream" if binary else "application/vnd.github+json"})
-    limit=CAP if binary else 131072
-    try:
-        with urllib.request.build_opener(Redirect()).open(req,timeout=12) as resp:data=resp.read(limit+1)
-    except (OSError,ValueError):fail("github_unavailable")
-    if len(data)>limit:fail("size")
-    return data if binary else decoded(data)
+    return _bootstrap_update_helpers().github(endpoint,binary)
 def inspect_release(get=github):
     r=get("")
     if r.get("full_name")!=REPO or r.get("id")!=REPO_ID or r.get("private") is not False:fail("origin")
@@ -122,17 +121,16 @@ def asset_from(d):
 def current(home):
     ptr=read(home/CACHE/"current.json",{})
     return ptr.get("current") or {}
-def download(home,get=github):
-    a=inspect_release(get)
-    ver=current(home).get("version",BASE_VERSION)
-    if semver(a.version)<semver(ver):return ("ahead",ver)
-    if semver(a.version)==semver(ver):return ("latest",ver)
-    cache=clean(home/CACHE)
-    blob=get("/releases/assets/"+str(a.asset_id),True)
-    package(blob,a)
-    write(cache/(a.digest+".zip"),blob)
-    put(cache/"pending.json",meta(a))
-    return ("pending",a.version)
+def download(home,get=None):
+    helper=_bootstrap_update_helpers()
+    if get is not None:return helper.download_verified(home,get)
+    window=helper.CheckWindow(home)
+    try:result=helper.download_verified(home,window.guard(github))
+    except helper.FetchError:raise
+    except UpdateError as exc:window.block(str(exc));raise
+    except Exception:window.block("release_invalid");raise
+    window.checked()
+    return result
 def slot(home,a):return clean(home/CACHE/"slots"/a.digest)
 def payload(home,a):
     p=clean(home/CACHE/(a.digest+".zip"))
@@ -176,7 +174,7 @@ def idle(home):
                         yield False;return
             yield True
         finally:f.seek(0);msvcrt.locking(f.fileno(),msvcrt.LK_UNLCK,1)
-def activate(home,probe,get=github,lock=idle):
+def activate(home,probe,get=None,lock=idle):
     cache=clean(home/CACHE);record=read(cache/"pending.json",{})
     if not record:return "off"
     a=asset_from(record)
@@ -184,13 +182,27 @@ def activate(home,probe,get=github,lock=idle):
     if semver(a.version)<=semver(current(home).get("version",BASE_VERSION)):return "latest"
     with lock(home) as ok:
         if not ok:return "busy"
-        if inspect_release(get)!=a:fail("stale_asset")
+        window=None
+        if get is None:
+            helper=_bootstrap_update_helpers()
+            window=helper.CheckWindow(home)
+            try:
+                if inspect_release(window.guard(github))!=a:
+                    put(cache/"blocked-pending.json",meta(a));fail("stale_asset")
+            except helper.FetchError:raise
+            except UpdateError as exc:window.block(str(exc));raise
+            except Exception:window.block("release_invalid");raise
+        elif inspect_release(get)!=a:fail("stale_asset")
         target=materialize(home,a,payload(home,a))
         if not probe(target):fail("probe")
         prev=current(home)
         put(cache/"current.json",{"current":meta(a),"previous":prev})
         (cache/"pending.json").unlink(missing_ok=True)
         (cache/"once.json").unlink(missing_ok=True)
+        # A marker is merely presentation state; only the fresh matching
+        # metadata and verified payload above can authorize activation.
+        (cache/"blocked-pending.json").unlink(missing_ok=True)
+        if window:window.checked()
         return "installed"
 def rollback(home):
     cache=clean(home/CACHE);ptr=read(cache/"current.json",{})

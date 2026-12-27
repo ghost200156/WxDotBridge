@@ -270,10 +270,14 @@ public partial class Shell : Window
         Route.Text="Gmail  ·  "+s.RouteText;
         TestHint.Text=demo ? "仅演示检测结果，不会连接网络。" : s.Active=="run" ? "请先暂停监听，再测试三个服务的 TLS 连接。" : "只测试 TLS 连接，不登录账号、不读取或发送消息。";
         TestResult.Text=s.Active=="diagnose" ? "正在检查 Gmail 和微信连接…" : s.Diagnostic;
-        UpdateLabel.Text=demo?"版本更新 · 离线示例":"当前版本  "+s.AppVersion;
+        UpdateLabel.Text=demo?"版本更新 · 离线示例":"当前版本  "+s.AppVersion+
+            (s.UpdatePending.Length>0?"　·　已下载  "+s.UpdatePending:"");
         UpdateInfo.Text=demo?"示例不联网。":s.UpdateStatus;
         UpdateToggle.Content=s.UpdateEnabled?"关闭自动更新":"开启自动更新";
-        UpdateCheck.IsEnabled=UpdateToggle.IsEnabled=!demo && !s.UpdateBusy;
+        // A rate limit affects only the network check, not the user's local preferences.
+        UpdateToggle.IsEnabled=!demo && !s.UpdateBusy;
+        UpdateCheck.IsEnabled=!demo && !s.UpdateBusy && s.UpdateRetrySeconds<=0;
+        UpdateCheck.Content=s.UpdateChecking?"正在检查…":s.UpdateRetrySeconds>0?"稍后可重试":"检查更新";
         UpdateOnce.IsEnabled=!demo && !s.UpdateBusy && s.UpdatePending.Length>0;
         Diagnose.Content=s.Active=="diagnose"?"取消自检":"开始自检";
         Diagnose.IsEnabled=!s.Busy && !s.Stopping && s.Active is "" or "diagnose";
