@@ -1,43 +1,87 @@
-# 微信桥 · 小牛马 v0.8
+<div align="center">
 
-Windows 独立测试版，基于 v0.5 完整源码。这个目录和正式安装彼此独立。不要把本包解压到原来的运行目录，也不要迁移历史状态、授权或会话。
+# WxDotBridge · 微信桥
 
-## 打开
+**在自己的微信里给 Dot 留一句话，回复仍然回到这段私聊。**
 
-| 想做的事 | 双击 | 行为 |
-| --- | --- | --- |
-| 先看看界面和操作 | `WPF_DEMO.cmd` | 用内存里的示例任务演示筛选、暂停、取消、诊断。不会读取真实连接或访问网络。 |
-| 打开完整应用 | `DESKTOP.cmd` 或 `app\WxDotBridge.exe` | 读取本目录的本机状态。全新安装显示「等待连接」，默认不授权、不监听。 |
-| 查看本地环境 | `CHECK_LOCAL.cmd` | 默认只检查运行环境和代理类型。 |
+Windows 桌面应用　·　Python + WPF　·　无需安装 OpenClaw
 
-原 v0.5 的命令行入口仍可用。使用同一账号前请确认原窗口已安全暂停。两个安装目录各自持有实例锁，无法互相阻止同一账号重复监听。已有正式窗口时，建议在这里使用离线示例。
+[快速开始](#快速开始)　·　[消息如何流转](#消息如何流转)　·　[桌面指南](DESKTOP_GUIDE.md)　·　[版本发布](https://github.com/ghost200156/WxDotBridge/releases)
 
-操作、回执含义和恢复方式见 [桌面使用说明](DESKTOP_GUIDE.md)。旧版材料保留在 `history/v05`，不适用于安装本版。这个目录不提供一键覆盖正式安装的入口。
+</div>
 
-## 从分发包在新目录运行
+---
 
-本机开发目录已有独立虚拟环境和编译好的应用。分发包包含 `app` 和全部编译源码，不随包复制 Python 虚拟环境。重新解压到普通本机目录后，准备 Windows x64、Python 3.13 x64 和 .NET 10 Desktop Runtime。在解压后的项目根目录执行以下 PowerShell 命令。
+微信桥适合已经有微信 ClawBot、Gmail 和个人 Dotmail 地址的人。它在自己的电脑上运行：微信收到的文字通过自己的 Gmail 发给 Dot；与原请求匹配的回复再送回本人微信。**这是个人项目，不是微信或 ChatGPT 的官方原生通道。**
+
+### 用起来是什么样
+
+| 你想做什么 | 在桌面上看哪里 |
+| --- | --- |
+| 像聊天一样发消息 | 在「连接设置」确认**自然私聊**后，直接发文字，不必输入 `/dot`。只处理已绑定本人的一对一私聊。 |
+| 分清到底卡在哪 | 「消息任务」区分排队、邮件已提交、回复已匹配、微信回传和结果未知；点开某一条查看各阶段耗时。 |
+| 临时断网或换代理 | 「运行诊断」显示 Gmail 连接方式与重试情况。只读请求可以重试；已经提交、但结果不明的消息**不会自动重发**。 |
+| 平时不占桌面 | 最小化到 Windows 托盘，点图标可返回。原生 WPF 支持高 DPI 和键盘导航。 |
+
+## 快速开始
+
+**只想先试界面？** 以下步骤不要求输入微信或邮箱凭据。准备 Windows x64、Python 3.13 x64 和 .NET 10 SDK（含桌面运行时），用 PowerShell 运行：
 
 ```powershell
-python -m venv .venv
+git clone https://github.com/ghost200156/WxDotBridge.git
+cd WxDotBridge
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+dotnet publish .\Desktop\WxDotBridge.csproj -c Release -o .\app
 .\WPF_DEMO.cmd
 ```
 
-重新编译 WPF 需要 .NET 10 SDK。PowerShell 在项目根目录运行以下命令。
+**准备连接时**，退出示例，双击 `DESKTOP.cmd`，在「连接设置」依次配置本人 Gmail、Dotmail 地址和微信绑定，再明确启用转发。详见[应用专用密码](APP_PASSWORD_SETUP.md)或 [Google OAuth 设置](GOOGLE_SETUP.md)。不要把密码、二维码或会话凭据粘贴到聊天、Issue 或代码中。
+
+**可选：登录 Windows 后启动。** 在 `shell:startup` 中为安装目录的 `DESKTOP.cmd` 创建快捷方式；希望启动时恢复监听，可在目标后追加 `--start-listener`。此参数不会跳过首次授权。无需管理员权限，移除快捷方式即可关闭自启。请只保留一个启用监听的安装目录。
+
+## 消息如何流转
+
+```mermaid
+flowchart LR
+    W[本人微信私聊] -->|ClawBot 文字| Q[Windows 本地队列]
+    Q -->|Gmail 提交| D[个人 Dotmail]
+    D -->|匹配原请求的邮件回复| Q
+    Q -->|按段发送并记录回执| W
+```
+
+“邮件已提交”不等于 Dot 已开始执行；“微信服务已确认”也不等于手机已读。遇到结果未知，先在 Gmail 或微信里核对。长回复会按字节边界分段；没有明确回执时停止发送后续段，不用猜测补发。
+
+## 更新、回退与数据
+
+在「运行诊断 → 版本更新」里检查。新版本来自本仓库的**正式 Release**，不是每次推送到 `main` 的代码。默认不自动安装；可以只同意一次，或主动开启自动更新。
+
+- 下载后验证固定仓库身份、GitHub 提供的 SHA-256 摘要和发布者 Ed25519 签名。不需要提供 GitHub token。
+- 新版先放在独立代码目录；下次打开桌面、没有其他监听实例且无待处理任务时，才尝试切换。离线、校验失败或测试加载失败，都继续用旧版。
+- 只切换桌面程序，不覆盖 `private-state`、消息数据库、游标或授权。回退及维护见[版本维护指南](UPDATE.md)。
+- **旧版不会凭空获得更新器。** 从 v0.8 首次采用新版本前，需要手动安排一次停机切换；下载 Release 资产覆盖运行目录不是安装方法。
+
+## 边界
+
+- 当前转发**纯文本**。群聊、引用、转发、图片、文件和语音不作为纯文本偷偷上传。
+- 不是云服务。电脑休眠、微信回传窗口过期、Gmail 或微信不可达都会影响送达。
+- 登录材料使用当前 Windows 用户的 DPAPI 保护；这不表示整个数据库已整库加密。运行状态、日志、构建产物与测试截图不进入 Git。
+
+## 开发与验证
 
 ```powershell
-dotnet publish .\Desktop\WxDotBridge.csproj -c Release -o .\app
-.\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -v
+.\.venv\Scripts\python.exe -B -X utf8 -m unittest discover -q
 .\DESKTOP.cmd --smoke-test
 .\.venv\Scripts\python.exe -B -E -X utf8 .\verify_wpf.py
 ```
 
-`--smoke-test` 使用离线示例，生成四页大窗口和紧凑窗口的 WPF 渲染图。最后一项使用临时数据库、合成内容和被替换的服务端点，检查真实控件与后端协作。两项验收的渲染结果写入当前工作目录的 `wpf-audit`，请勿把个人截图存到这个目录里。
+这些检查使用临时数据库、合成消息和模拟网络，不等于真实手机到达率测试。WPF 烟雾测试会在本地生成示例界面截图，勿提交个人截图。
 
-## 源码与设计
+| 目录 / 文件 | 负责什么 |
+| --- | --- |
+| `Desktop/`、`native_desktop.py` | 原生桌面、托盘、DPI 与操作反馈 |
+| `core.py`、`relay_runtime.py` | 任务状态、去重、退避与调度 |
+| `weixin.py`、`appmail.py`、`mail.py` | 微信与邮件传输、请求与回复匹配 |
+| `desktop_boot.py`、`update_engine.py` | 稳定启动入口、签名验证与版本切换 |
 
-- `native_desktop.py` 使用 Python.NET 在同一 Windows 进程中加载 WPF。界面从后台读取脱敏摘要。所有真实动作都通过单个工作线程调用 v0.5 的控制器。主窗口和本机授权弹窗都用 WPF，登录信息不会发给另一个桌面进程。
-- `Desktop/Shell.xaml`、`Theme.xaml` 和 `Scenery.xaml` 定义页面、原生控件样式、矢量图标和原创桥景。[Files](https://files.community/) 的双栏交互启发了任务与详情布局，[WPF UI](https://github.com/lepoco/wpfui) 提供了响应式导航参考。项目不依赖这两个库。
-- WPF 入口设置 [Per-Monitor V2](https://learn.microsoft.com/en-us/windows/win32/hidpi/high-dpi-desktop-application-development-on-windows)，宿主在创建窗口前设置 DPI 上下文。字体按设备像素排版，图标主要用 Path 绘制。应用和通知区域图标使用多尺寸 ICO。窗口可缩放，Ctrl + 1 至 4 切页，F1 打开帮助，F5 刷新。
-- `desktop_backend.py` 增加冷却时间只读摘要，`bridge.py` 复用地址校验，`task_metrics.py` 增加与总览一致的筛选。队列核心、微信协议、邮件传输、分段和退避逻辑沿用 v0.5。历史 Tk 入口 `desktop.py` 仅保留作兼容和回归测试。
+界面布局参考了 [Files](https://files.community/) 和 [WPF UI](https://github.com/lepoco/wpfui)，不依赖这两个库。仓库可公开阅读；未指定项目许可证，不代表已授予任意再分发许可。
