@@ -99,3 +99,5 @@
 !/test_updates.py
 !/release_identity.py
 !/UPDATE.md
+!/test_signals.py
+!/verify_release_path.py

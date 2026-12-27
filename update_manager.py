@@ -25,6 +25,7 @@ class Manager:
             if action=="check_update":
                 status,v=u.download(self.home)
                 if status=="pending":self.pending=v;self.message="新版 "+v+" 已下载并校验。尚未替换正在运行的版本。"
+                elif status=="ahead":self.message="本地版本 "+v+" 高于最新的正式发行版，不会降级。"
                 else:self.message="已核对发布仓库，当前 "+v+" 是最新稳定版。"
             elif action=="toggle_updates":
                 flag=not self.auto;u.set_policy(self.home,flag);self.auto=flag
@@ -33,7 +34,7 @@ class Manager:
                 u.request_once(self.home);self.message="已授权本次更新。正常退出并重新打开后，空闲时切换。"
             else:return
         except u.UpdateError as e:
-            self.message={"signature":"发布者签名无效，已阻止安装。","origin":"发布仓库身份不匹配，已阻止更新。","gh_missing":"缺少 GitHub CLI；安装并登录有仓库读取权限的账号。","github_unavailable":"未能读取正式发行版。请检查网络或稍后再试。","no_pending":"尚无已下载的更新。"}.get(str(e),"未通过更新校验，继续使用当前版本。")
+            self.message={"signature":"发布者签名无效，已阻止安装。","origin":"发布仓库身份不匹配，已阻止更新。","github_unavailable":"未能读取正式发行版。请检查网络或稍后再试。","no_pending":"尚无已下载的更新。"}.get(str(e),"未通过更新校验，继续使用当前版本。")
         except Exception:self.message="检查未完成，继续使用当前版本。"
         finally:
             with self.guard:self.busy=False

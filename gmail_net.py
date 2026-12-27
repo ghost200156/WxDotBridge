@@ -55,16 +55,16 @@ def route_for(host,port):
     except BridgeError:raise
     except Exception:raise BridgeError("gmail_system_proxy_unavailable") from None
 
-def route_status():
-    """Safe categorical status; never emits raw proxy values/address/credentials."""
+def route_observation():
+    """Opaque per-process marker catches a local port change without persisting endpoint details."""
     try:
-        selected=[route_for(h,p) for h,p in OFFICIAL]
-        routes={r.kind if r is not None else "direct" for r in selected}
-        if routes=={"direct"}:return "direct"
-        if routes=={"socks5"}:return "socks5"
-        if routes=={"http"}:return "http"
-        return "mixed"
-    except BridgeError:return "unsupported"
+        selected=tuple(route_for(h,p) for h,p in sorted(OFFICIAL))
+        kinds={r.kind if r is not None else "direct" for r in selected}
+        return (next(iter(kinds)) if len(kinds)==1 else "mixed",hash(selected))
+    except BridgeError:return ("unsupported",None)
+
+def route_status():
+    return route_observation()[0]
 
 def _remaining(deadline):
     remaining=deadline-time.monotonic()

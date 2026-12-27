@@ -38,7 +38,8 @@ def main():
         from weixin import __name__ as transport
         nd.load_ui()
         return 0
-    if "--smoke-test" in args or "--demo" in args:return use(HOME).main()
+    if args in (["--smoke-test"],["--demo"]):
+        target=u.verify_current(HOME,u.current(HOME));return use(target).main()
     with guard(HOME) as ok:
         if not ok:return 1
         try:

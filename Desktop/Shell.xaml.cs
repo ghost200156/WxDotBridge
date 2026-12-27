@@ -245,6 +245,9 @@ public partial class Shell : Window
         RuntimeStats.Text=$"接收 {s.Metric("received")} 条     ·     处理 {s.Metric("cycles")} 轮     ·     重连 {s.Metric("retries")} 次"+
             (s.Backoff ? $"     ·     约 {s.Metric("retry_in")} 秒后重试" : "");
         Timings.Text=$"最近微信长轮询  {s.Metric("last_poll_ms")} ms     ·     最近队列处理  {s.Metric("last_cycle_ms")} ms";
+        Observed.Text=s.ObservedN==0 ? "近期没有已确认且耗时完整的样本。" :
+            $"最近 100 条中有 {s.ObservedN} 条可测：入队至微信接口确认 · 中位数 {Job.Duration(s.ObservedP50)} · "+
+            (s.ObservedN<20 ? "不足 20 条，不显示 P95。" : $"P95 {Job.Duration(s.ObservedP95)}。");
         WxReceipt.Text=s.Receipt=="" ? "暂无微信回传记录" : s.Receipt;
         Route.Text="Gmail  ·  "+s.RouteText;
         TestHint.Text=demo ? "仅演示检测结果，不会连接网络。" : s.Active=="run" ? "请先暂停监听，再测试三个服务的 TLS 连接。" : "只测试 TLS 连接，不登录账号、不读取或发送消息。";

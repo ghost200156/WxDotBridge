@@ -402,6 +402,7 @@
                                 <Border Style="{StaticResource Rule}" Margin="0,17,0,10"/>
                                 <TextBlock x:Name="RuntimeStats" Style="{StaticResource Minor}"/>
                                 <TextBlock x:Name="Timings" Style="{StaticResource Minor}"/>
+                                <TextBlock x:Name="Observed" Style="{StaticResource Minor}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="WxReceipt" Style="{StaticResource Minor}"/>
                             </StackPanel>
                         </Border>

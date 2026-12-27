@@ -23,8 +23,8 @@ def snapshot(base=BASE):
     base=Path(base)
     out=dict(gmail=False,wechat=False,enabled=False,busy_external=busy(base),mode="",counts={},error="",owner="",dot="")
     try:
-        from gmail_net import route_status
-        out["gmail_route"]=route_status()
+        from gmail_net import route_observation
+        out["gmail_route"],out["_route_marker"]=route_observation()
         cfg=config(base);out.update(owner=cfg["owner_email"],dot=cfg["dot_email"])
         if not (base/"state.db").exists():return out
         # No token/password blobs selected. Only flags, mode and aggregate counts.

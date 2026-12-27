@@ -67,6 +67,9 @@ public sealed class State
     [JsonPropertyName("copyText")] public string CopyText { get; set; } = "";
     public string Receipt { get; set; } = "";
     public string[] Messages { get; set; } = [];
+    public int ObservedN { get; set; }
+    public int? ObservedP50 { get; set; }
+    public int? ObservedP95 { get; set; }
     public string UpdateStatus { get; set; } = "";
     public string AppVersion { get; set; } = "";
     public string UpdatePending { get; set; } = "";

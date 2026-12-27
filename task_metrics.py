@@ -43,3 +43,12 @@ def read_recent(conn,category="all",limit=100):
             row.update(fragment_count=fragment_count,fragment_next=fragment_next)
         result.append(row)
     return result
+
+def duration_stats(rows):
+    """Nearest-rank percentiles of OBSERVED, confirmed jobs in the most recent 100 rows."""
+    import math
+    values=sorted(r["total_ms"] for r in rows[:100] if isinstance(r,dict) and r.get("phase")=="done"
+        and type(r.get("total_ms")) is int and 0<=r["total_ms"]<2**53)
+    n=len(values)
+    return {"n":n,"p50":values[math.ceil(n*.5)-1] if n else None,
+        "p95":values[math.ceil(n*.95)-1] if n>=20 else None}

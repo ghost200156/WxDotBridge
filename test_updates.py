@@ -19,6 +19,7 @@ class Fake:
         return self.blob
 class UpdateTests(unittest.TestCase):
     def setUp(self):
+        basever=patch.object(u,"BASE_VERSION","0.9.0");basever.start();self.addCleanup(basever.stop)
         signer=patch.object(u,"PUBLISHER_KEY",pub(TEST_KEY));signer.start();self.addCleanup(signer.stop)
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.home=Path(tmp.name).resolve();self.gh=Fake(self.home)
     def pending(self):
@@ -74,7 +75,7 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(u.UpdateError):u.semver(bad)
     def test_no_reinstall_or_downgrade(self):
         for version in ("0.8.9","0.9.0"):
-            gh=Fake(self.home,version);self.assertEqual(u.download(self.home,gh),("latest","0.9.0"))
+            gh=Fake(self.home,version);self.assertEqual(u.download(self.home,gh),("ahead" if version=="0.8.9" else "latest","0.9.0"))
     @unittest.skipUnless(os.name=="nt","Windows file locking")
     def test_busy_listener_queue_singleton_rollback_preserves_live_state(self):
         from bridge import exclusive

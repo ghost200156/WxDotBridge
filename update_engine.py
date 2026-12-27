@@ -7,7 +7,7 @@ from pathlib import Path
 REPO="ghost200156/WxDotBridge"
 REPO_ID=1513595932
 ASSET="WxDotBridge-desktop.zip"
-BASE_VERSION="0.9.0"
+BASE_VERSION="0.9.1"
 CAP=24*1024*1024
 PUBLISHER_KEY="e55c6c604d765c58545a68c5cddfd89c74019a412c69e192ab31cbc1bb6987c5"
 ABI=1
@@ -125,7 +125,8 @@ def current(home):
 def download(home,get=github):
     a=inspect_release(get)
     ver=current(home).get("version",BASE_VERSION)
-    if semver(a.version)<=semver(ver):return ("latest",ver)
+    if semver(a.version)<semver(ver):return ("ahead",ver)
+    if semver(a.version)==semver(ver):return ("latest",ver)
     cache=clean(home/CACHE)
     blob=get("/releases/assets/"+str(a.asset_id),True)
     package(blob,a)

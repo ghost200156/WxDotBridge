@@ -79,6 +79,8 @@ class Session:
         self.diagnostic={}
         self.events=queue.SimpleQueue()
         self.guard=threading.RLock()
+        self.local_receipts=0
+        self.last_route=None
         self.updates=Manager(self.base.parent,self.notify)
 
     def notify(self):
@@ -104,7 +106,10 @@ class Session:
 
     def emit(self,kind,value):
         with self.guard:
-            if kind=="runtime":self.runtime=ui.sanitize_runtime(value)
+            if kind=="runtime":
+                old=self.runtime.get("received",0)
+                self.runtime=ui.sanitize_runtime(value)
+                self.local_receipts+=max(0,self.runtime.get("received",0)-old)
             elif kind=="diagnostic":self.diagnostic=ui.sanitize_diagnostic(value)
             elif kind=="running":self.running=True
             elif kind=="warning":self.events.put("有需要核对的任务，请查看消息任务。")
@@ -171,16 +176,26 @@ class Session:
             diag=self.diagnostic.copy()
             messages=[]
             while not self.events.empty():messages.append(self.events.get())
+            if self.local_receipts:
+                messages.append(f"本机已入队 {self.local_receipts} 条消息；这不是 Dot 已开始执行的回执。")
+                self.local_receipts=0
         try:
             check_location(self.base)
             s=backend.snapshot(self.base)
             fresh=not (self.base/"config.json").exists() and not (self.base/"state.db").exists()
         except (OSError,BridgeError):
             return json.dumps(dict(error=True,active=active,stopping=stopping,messages=messages))
+        token=(s.get("gmail_route"),s.get("_route_marker"))
+        with self.guard:
+            if self.last_route is not None and self.last_route!=token:
+                messages.append("检测到系统代理线路变化。下一次 Gmail 新连接会重新选路，无需重发消息。")
+            self.last_route=token
         rows=[]
         if not fresh and not s.get("error"):
             try:rows=ui.recent_rows(backend.recent_tasks(self.base,category))
             except Exception:s["error"]="state_unavailable"
+        from task_metrics import duration_stats
+        timings=duration_stats(rows if category=="all" else [])
         safe_counts={p:n for p,n in s["counts"].items() if p in backend.PHASES and ui.safe_int(n) is not None}
         wx=s.get("last_wx_response")
         return json.dumps(dict(active=active,running=running,stopping=stopping,fresh=fresh,
@@ -188,6 +203,7 @@ class Session:
             gmail=s["gmail"],wechat=s["wechat"],enabled=s["enabled"],natural=s.get("chat_policy")=="natural",
             owner=ui.mask(s.get("owner")),dot=ui.mask(s.get("dot")),appPassword=s.get("mode")=="app-password",
             route=s.get("gmail_route","unknown"),cooldown=ui.safe_int(s.get("cooldown")) or 0,
+            observed_n=timings["n"],observed_p50=timings["p50"],observed_p95=timings["p95"],
             **self.updates.view(),counts=safe_counts,rows=rows,runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
             copyText=ui.diagnostic_clipboard(s,runtime,diag),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)
