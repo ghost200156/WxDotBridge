@@ -489,7 +489,7 @@
                             <TextBlock x:Name="UpdateInfo" Style="{StaticResource Minor}" TextWrapping="Wrap" Margin="0,5,0,8"/>
                             <WrapPanel>
                                 <Button x:Name="UpdateCheck" Content="检查更新" CommandParameter="check_update" Click="UpdateClick" Margin="0,0,6,4"/>
-                                <Button x:Name="UpdateOnce" Content="下次打开时安装" CommandParameter="request_update" Click="UpdateClick" Margin="0,0,6,4"/>
+                                <Button x:Name="UpdateOnce" Content="空闲时自动安装" CommandParameter="request_update" Click="UpdateClick" Margin="0,0,6,4"/>
                                 <Button x:Name="UpdateToggle" CommandParameter="toggle_updates" Click="UpdateClick" Margin="0,0,6,4"/>
                             </WrapPanel>
                         </StackPanel></Border>

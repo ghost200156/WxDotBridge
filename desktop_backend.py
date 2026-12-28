@@ -100,7 +100,7 @@ def mailbox(cfg,s):
     raise BridgeError("unknown_mail_transport")
 
 def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=False,rid=None,
-           retry_requests=None,continuous_recovery=False):
+           retry_requests=None,continuous_recovery=False,drain=None,drained=None):
     if enable_natural_chat and name!="run":raise BridgeError("invalid_natural_chat_action")
     base=Path(base)
     check_cancel(cancel)
@@ -202,7 +202,7 @@ def action(name,*,emit,ask,cancel,password=None,base=BASE,enable_natural_chat=Fa
                 from gmail_net import route_observation
                 route_probe=route_observation if continuous_recovery and s.get("mail_transport")=="app-password" else None
                 run_relay(s,lambda:mailbox(cfg,s),lambda:WX(b),b,cancel,emit,on_pause=lambda:persist_pause(s),
-                          retry_requests=retry_requests,continuous_recovery=continuous_recovery,route_probe=route_probe)
+                          retry_requests=retry_requests,continuous_recovery=continuous_recovery,route_probe=route_probe,drain=drain,drained=drained)
             except SessionPaused:
                 persist_pause(s)
                 raise

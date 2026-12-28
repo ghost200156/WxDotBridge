@@ -90,6 +90,10 @@ public sealed class State
     public bool UpdateEnabled { get; set; }
     public bool UpdateBusy { get; set; }
     public bool UpdateChecking { get; set; }
+    public bool UpdateInstallRequested { get; set; }
+    public bool UpdateDraining { get; set; }
+    public bool UpdateExitReady { get; set; }
+    public bool UpdateCommitted { get; set; }
     public int UpdateRetrySeconds { get; set; }
     public bool MediaEnabled { get; set; }
     public bool NoticesEnabled { get; set; }

@@ -107,6 +107,76 @@ class Session:
         self.samples=ProcessSampler()
         self.retry_requests=queue.Queue(maxsize=1)
         self.updates=Manager(self.base.parent,self.notify)
+        self.drain=threading.Event()
+        self.drained=threading.Event()
+        self.install_since=0.0
+        self.install_retry=0.0
+        self.install_resume=False
+        self.install_committed=False
+        self.restart_marked=False
+        self.resume_after_drain=False
+
+    def abandon_install(self, *, resume=True):
+        """Undo a local drain, never the forwarding authorization."""
+        with self.guard:
+            was_running=self.install_resume
+            self.drain.clear()
+            self.install_since=0.0
+            self.install_resume=False
+            self.resume_after_drain=bool(resume and was_running and self.active=="run")
+            self.install_retry=time.monotonic()+300
+            if resume and was_running and not self.active:
+                # The relay already drained; restore its prior active state.
+                self.command("run")
+
+    def install_state(self,s):
+        """Only the WPF dispatcher may prepare/commit a verified pending update."""
+        with self.guard:
+            if self.install_committed:
+                return dict(update_install_requested=False,update_draining=False,update_exit_ready=False,update_committed=True)
+            requested=self.updates.install_requested()
+            if self.install_since and (not requested or time.monotonic()-self.install_since>=120):
+                self.abandon_install()
+            fresh=not (self.base/"config.json").exists() and not (self.base/"state.db").exists()
+            safe=(fresh or not s.get("error")) and (not s.get("busy_external") or self.running)
+            idle=(self.active=="" and not s.get("busy_external") and not (self.worker and self.worker.is_alive()))
+            pending=any(s.get("counts",{}).get(p,0) for p in backend.PHASES if p not in ("done","cancelled","expired","disabled","mail_unknown","wx_unknown","wx_accepted_unconfirmed"))
+            ready=bool(self.install_since and idle and not pending and safe)
+            can_prepare=bool(requested and not self.install_since and time.monotonic()>=self.install_retry
+                         and safe and ((idle and not pending) or (self.active=="run" and self.running and not self.cancel.is_set())))
+            return dict(update_install_requested=can_prepare, update_draining=bool(self.install_since),update_exit_ready=ready,update_committed=False)
+
+    def install_command(self,action):
+        with self.guard:
+            if self.install_committed:return
+            if action=="abort_auto_install":
+                if self.install_since:self.abandon_install(resume=False)
+                return
+            if action=="restart_ready":
+                if not self.restart_marked:
+                    from update_manager import mark_restart_healthy
+                    if mark_restart_healthy(self.base.parent,self.running):
+                        self.restart_marked=True
+                return
+            try:check_location(self.base)
+            except (OSError,BridgeError):return
+            s=backend.snapshot(self.base)
+            flags=self.install_state(s)
+            if action=="prepare_auto_install" and flags["update_install_requested"]:
+                self.install_since=time.monotonic()
+                self.install_resume=self.running
+                self.resume_after_drain=False
+                self.drained.clear()
+                self.drain.set()
+            elif action=="commit_auto_install" and flags["update_exit_ready"]:
+                # handoff claims and starts the separate, bounded worker. It
+                # waits for this process/mutex/CLI lock before activation.
+                if self.updates.handoff_if_idle(self.install_resume):
+                    self.install_committed=True
+                else:
+                    self.abandon_install()
+            self.notify()
+
 
     def notify(self):
         if self.window is not None:self.window.RefreshSoon()
@@ -157,6 +227,15 @@ class Session:
         if kind!="runtime":self.notify()
 
     def command(self,action,rid="",*,natural=False):
+        if action in ("prepare_auto_install","commit_auto_install","abort_auto_install","restart_ready") and not rid:
+            self.install_command(action);return
+        with self.guard:
+            if self.install_committed:return
+            if action=="stop":self.resume_after_drain=False
+            if self.install_since and action=="stop":
+                self.abandon_install(resume=False)
+            elif self.install_since and action not in ("toggle_updates","check_update","request_update"):
+                return
         if action in ("toggle_updates","check_update","request_update") and not rid:
             self.updates.begin(action);return
         if action=="retry_queued":
@@ -175,12 +254,15 @@ class Session:
             if self.active:return
             self.cancel=threading.Event()
             self.active=action
-            if action=="run":self.runtime={};self.retry_requests=queue.Queue(maxsize=1)
+            if action=="run":
+                self.runtime={};self.retry_requests=queue.Queue(maxsize=1)
+                self.drain.clear();self.drained.clear()
             if action=="diagnose":self.diagnostic={}
             self.worker=threading.Thread(target=self._work,args=(action,rid,natural),name="bridge-action",daemon=False)
             self.worker.start()
 
     def _work(self,action,rid,natural):
+        ok=False
         try:
             check_location(self.base)
             if action=="setup":
@@ -197,11 +279,12 @@ class Session:
                     if not password:raise BridgeError("cancelled")
                 backend.action(action,emit=self.emit,ask=self.ask,cancel=self.cancel,
                                base=self.base,password=password,rid=rid or None,
-                               **({"retry_requests":self.retry_requests,"continuous_recovery":True} if action=="run" else {}))
+                               **({"retry_requests":self.retry_requests,"continuous_recovery":True,"drain":self.drain,"drained":self.drained} if action=="run" else {}))
         except Exception as exc:
             code=ui.safe_code(exc)
             message=ERRORS.get(code,ui.error_text(code))
         else:
+            ok=True
             message={"run":"监听已安全暂停。","cancel_job":"排队任务已取消。",
                      "enable":"已启用转发，点击开始监听后生效。","disable":"已停用转发，未完成任务已关闭。",
                      "diagnose":"网络自检已取消。" if self.cancel.is_set() else "网络自检完成。"}.get(action,ACTIONS[action]+"已完成。")
@@ -209,6 +292,16 @@ class Session:
             self.events.put(message)
             self.active=""
             self.running=False
+            if self.install_since and action=="run" and not (ok and self.drained.is_set() and not self.cancel.is_set()):
+                # An unrelated failure or service pause is not a successful
+                # drain; preserve stopped state and do not request a restart.
+                self.install_resume=False
+            # Cancellation while the read-poller is joining can arrive after
+            # the relay reached its drain boundary. Resume only an actual
+            # drain, never an ordinary authorization/pause or failed send.
+            resume=ok and self.resume_after_drain and self.drained.is_set() and not self.cancel.is_set() and action=="run"
+            self.resume_after_drain=False
+            if resume:self.command("run")
         self.notify()
 
     def read(self,category):
@@ -259,6 +352,7 @@ class Session:
             self.samples.observe(time.monotonic(),time.process_time(),idle)
             if show_report:report=performance_summary(stats,self.samples,process_working_set(),runtime)
         wx=s.get("last_wx_response")
+        install=self.install_state(s)
         return json.dumps(dict(active=active,running=running,stopping=stopping,fresh=fresh,
             error=bool(s.get("error") and not fresh),busy=bool(not active and s["busy_external"]),
             gmail=s["gmail"],wechat=s["wechat"],enabled=s["enabled"],natural=s.get("chat_policy")=="natural",
@@ -267,7 +361,7 @@ class Session:
             observed_n=timings["n"],observed_p50=timings["p50"],observed_p95=timings["p95"],
             media_enabled=bool(s.get("media")),notices_enabled=bool(s.get("notices")),
             local_check_summary=(local_check_summary(s,fresh,active,running,stopping) if page in ("connections","legacy") else ""),
-            **self.updates.view(),counts=safe_counts,rows=([] if page=="diagnostics" else rows),runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
+            **self.updates.view(),**install,counts=safe_counts,rows=([] if page=="diagnostics" else rows),runtime=runtime,diagnostic=ui.diagnostic_summary(diag),
             performance_summary=report,copyText=(ui.diagnostic_clipboard(s,runtime,diag)+"\n"+report if show_report else ""),messages=messages,
             receipt=ui.wx_summary(safe_wx_diagnostic(wx)) if wx else ""),ensure_ascii=False)
 
@@ -316,7 +410,8 @@ def main():
         window=Shell(System.Func[System.String,System.String](session.read),
                      System.Action[System.String,System.String](session.command),demo)
         session.window=window
-        if args.start_listener:
+        from update_manager import restart_intent
+        if args.start_listener or (not demo and restart_intent(HOME)):
             # The native client always keeps the explicit full-address consent dialog.
             session.command("run",natural=args.enable_natural_chat)
         try:

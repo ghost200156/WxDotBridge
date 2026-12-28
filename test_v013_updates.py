@@ -118,7 +118,7 @@ class UpdaterRegressionTests(unittest.TestCase):
     def test_manager_rate_limit_truthful_and_no_repeated_thread(self):
         u.set_policy(self.home, True)
         manager=m.Manager(self.home,Mock())
-        with patch.object(m,"github",side_effect=m.FetchError("github_rate_limited",300)) as get:
+        with patch.object(m,"_system_gh",return_value=None), patch.object(m,"github",side_effect=m.FetchError("github_rate_limited",300)) as get:
             manager.work("check_update")
             state=manager.view()
             self.assertFalse(state["update_busy"])

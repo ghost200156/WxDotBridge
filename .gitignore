@@ -118,3 +118,8 @@
 !/test_v013_reliability.py
 !/support_legacy_update.py
 !/verify_legacy_update.py
+!/test_v014_handoff_policy.py
+!/test_auto_drain.py
+!/test_worker_v014.py
+!/test_v014_e2e.py
+!/verify_auto_install.py

@@ -38,7 +38,7 @@ public partial class Shell : Window
     string CurrentRequest => demo ? CurrentCategory : (TrayHidden ? "connections|all" :
         (current switch { 0=>"home",1=>"jobs",2=>"connections",_=>"diagnostics" })+"|"+CurrentCategory);
     string? selectRid;
-    bool reading, again, compact, quitting, allowClose, audit;
+    bool reading, again, compact, quitting, allowClose, audit, handingOff, quitRequested;
     int current, generation, result;
     Forms.NotifyIcon? tray;
     Window? prompt;
@@ -109,7 +109,7 @@ public partial class Shell : Window
 
     void Shortcuts(object sender,KeyEventArgs e)
     {
-        if (prompt!=null || quitting) return;
+        if (prompt!=null || quitting || handingOff) return;
         if (Keyboard.Modifiers==ModifierKeys.Control && e.Key>=Key.D1 && e.Key<=Key.D4) SetPage(e.Key-Key.D1);
         else if (e.Key==Key.F5) Refresh();
         else if (e.Key==Key.F1) HelpClick(sender,e);
@@ -166,9 +166,35 @@ public partial class Shell : Window
                 if (stamp!=generation || requested!=CurrentRequest) { again=true; continue; }
                 state=next;
                 appliedRequest=requested;
-                Pages.IsEnabled=!quitting;
+                Pages.IsEnabled=!quitting && !handingOff;
                 if (!TrayHidden || audit) ApplyState(next,requestedCategory);
+                if (next.UpdateCommitted) { allowClose=true; Close(); return; }
+                if (handingOff && !next.Error)
+                {
+                    handingOff=false;
+                    Pages.IsEnabled=!quitting;
+                    HelpButton.IsEnabled=true;
+                }
                 if (quitting && next.Active=="") { allowClose=true; Close(); return; }
+                if (!demo && !audit && !quitting && !quitRequested && prompt==null && OwnedWindows.Count==0 && !next.Error)
+                {
+                    command("restart_ready","");
+                    if (next.UpdateExitReady)
+                    {
+                        // This dispatcher event is the cancellation cutoff:
+                        // no user quit/stop prompt can interleave with a
+                        // half-started handoff. The claim itself runs off UI.
+                        handingOff=true;
+                        Pages.IsEnabled=false;
+                        HelpButton.IsEnabled=false;
+                        Notify("安装器正在接管，请稍候。");
+                        try { await Task.Run(()=>command("commit_auto_install","")); }
+                        catch { Notify("安装交接未完成，保留当前版本。"); }
+                        again=true;
+                        continue;
+                    }
+                    else if (next.UpdateInstallRequested) command("prepare_auto_install","");
+                }
                 if (audit) AdvanceAudit();
             } while (again && !allowClose);
         }
@@ -272,8 +298,8 @@ public partial class Shell : Window
         TestResult.Text=s.Active=="diagnose" ? "正在检查 Gmail 和微信连接…" : s.Diagnostic;
         UpdateLabel.Text=demo?"版本更新 · 离线示例":"当前版本  "+s.AppVersion+
             (s.UpdatePending.Length>0?"　·　已下载  "+s.UpdatePending:"");
-        UpdateInfo.Text=demo?"示例不联网。":s.UpdateStatus;
-        UpdateToggle.Content=s.UpdateEnabled?"关闭自动更新":"开启自动更新";
+        UpdateInfo.Text=demo?"示例不联网。":(s.UpdateDraining?"正在等待已接收的任务安全完成。暂不接收新任务，超时会恢复监听再试。\n":"")+s.UpdateStatus;
+        UpdateToggle.Content=s.UpdateEnabled?"暂停自动下载与安装":"开启自动下载与安装";
         // A rate limit affects only the network check, not the user's local preferences.
         UpdateToggle.IsEnabled=!demo && !s.UpdateBusy;
         UpdateCheck.IsEnabled=!demo && !s.UpdateBusy && s.UpdateRetrySeconds<=0;
@@ -507,8 +533,8 @@ public partial class Shell : Window
     {
         if(demo || quitting || state.UpdateBusy) return;
         string action=(string)((Button)sender).CommandParameter;
-        if(action=="toggle_updates" && !state.UpdateEnabled && !Confirm("自动更新","仅使用发布者已签名的 GitHub 正式发行版。校验通过、任务空闲且下次启动桌面时切换；不会重启正在使用的桥接。","开启自动更新"))return;
-        if(action=="request_update" && !Confirm("安装已校验的更新","正常退出并重新打开桌面时尝试本次更新。若队列尚未完成或仓库无法核验，会继续使用旧版本。","下次打开时安装"))return;
+        if(action=="toggle_updates" && !state.UpdateEnabled && !Confirm("自动更新","仅使用发布者已签名的 GitHub 正式发行版。下载校验后，安全等待当前任务完成，自动安装并重新打开桌面；原连接与监听状态保留。","开启自动更新"))return;
+        if(action=="request_update" && !Confirm("安装已校验的更新","任务空闲后尝试本次安装并自动重新打开。若队列未完成或发布无法核验，会继续使用旧版本。","自动安装"))return;
         command(action,""); Refresh();
     }
     void DiagnoseClick(object sender,RoutedEventArgs e) => Begin(state.Active=="diagnose"?"stop":"diagnose");
@@ -594,17 +620,20 @@ public partial class Shell : Window
     {
         if (allowClose) return;
         e.Cancel=true;
+        if (handingOff) { Notify("安装器正在接管，请稍候。");return; }
         // Leave WM_CLOSE before showing any owned confirmation dialog.
+        quitRequested=true;
         Dispatcher.BeginInvoke(RequestExit);
     }
     void RequestExit()
     {
-        if (prompt!=null) { prompt.Activate();return; }
-        if (quitting) return;
-        if (state.Active!="" && !Confirm("安全退出微信桥","退出会停止当前操作并等待已发出的请求结束。若要继续监听，请返回后最小化到托盘。","停止并退出")) return;
+        if (prompt!=null) { quitRequested=false;prompt.Activate();return; }
+        if (quitting || handingOff) { quitRequested=false;return; }
+        if (state.Active!="" && !Confirm("安全退出微信桥","退出会停止当前操作并等待已发出的请求结束。若要继续监听，请返回后最小化到托盘。","停止并退出")) { quitRequested=false;return; }
         quitting=true;
         Pages.IsEnabled=false;
         generation++;
+        command("abort_auto_install","");
         command("stop","");
         RefreshSoon();
     }

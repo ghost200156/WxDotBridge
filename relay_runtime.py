@@ -19,7 +19,7 @@ def retry_eligible(store,rid,now):
 def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind,payload:None,
               *, cycle_seconds=2., poll_gap=1., backoff_base=1., backoff_cap=30., max_retries=6, on_pause=None,
               retry_requests=None, continuous_recovery=False, route_probe=None,
-              route_interval=5., resume_gap=90., wall_gap=10.):
+              route_interval=5., resume_gap=90., wall_gap=10., drain=None, drained=None):
     """Only caller thread may access store, mailbox or send-side WX.
     Poll batches are acknowledged only after Store.ingest returns successfully.
     Cancellation waits for outstanding poll timeout; no detached threads.
@@ -35,6 +35,10 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
     handoff=queue.Queue(maxsize=1)
     fatal=[]
     def stopping():return cancel.is_set() or local_stop.is_set()
+    def draining():return drain is not None and drain.is_set()
+    def unfinished():
+        # Identical terminal set to the immutable ABI-1 updater.
+        return store.c.execute("SELECT 1 FROM jobs WHERE phase NOT IN ('done','cancelled','expired','disabled','mail_unknown','wx_unknown','wx_accepted_unconfirmed') LIMIT 1").fetchone() is not None
     def update(**values):
         with lock:state.update(values)
     def channel_status(channel,value):
@@ -83,6 +87,10 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
             wx=wx_factory()
             attempt=0
             while not stopping():
+                # Stop initiating ingress during drain; keep the same cursor so
+                # unfinished poll responses can be retrieved after restart.
+                if draining():
+                    local_stop.wait(.1);continue
                 started=time.monotonic()
                 if attempt:channel_status("wechat","connecting")
                 try:batch=wx.poll(cursor)
@@ -147,7 +155,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
             except queue.Empty:pass
             else:
                 if stopping():break
-                count=store.ingest(batch,binding["owner"],binding["bot"],millis())
+                count=0 if draining() else store.ingest(batch,binding["owner"],binding["bot"],millis())
                 # Must read cursor AFTER commit and before acknowledging.
                 next_cursor.append(store.get("cursor"))
                 increment("received",count)
@@ -160,6 +168,11 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                     deadline=min(deadline,time.monotonic())
                 metric()
             if stopping():break
+            # The sole DB owner observes the drain boundary after every
+            # synchronous send/read; it never interrupts a write in flight.
+            if draining() and not unfinished():
+                if drained is not None:drained.set()
+                break
             now=time.monotonic()
             wall=time.time()
             # Long idle / suspend gap or wall-clock jump: discard stale cached
@@ -240,7 +253,7 @@ def run_relay(store, mail_factory, wx_factory, binding, cancel, emit=lambda kind
                             core.process(store,mail,send_wx,stop=stopping,
                                          send_mail=(channel=="smtp"),read_mail=(channel=="imap"),
                                          send_budget=4,read_budget=16,read_cursor=read_cursor,wx_budget=8,report=lambda code:emit("media",code))
-                            if channel=="imap" and time.monotonic()>=next_notice and core.notice_context(store,millis()):
+                            if channel=="imap" and not draining() and time.monotonic()>=next_notice and core.notice_context(store,millis()):
                                 next_notice=time.monotonic()+60
                                 try:core.notices(store,mail,send_wx,millis,stopping)
                                 except (SessionPaused,core.ReadNetworkError):raise
